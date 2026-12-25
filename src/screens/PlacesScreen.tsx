@@ -2,34 +2,23 @@ import React, { useState } from 'react';
 import { Alert, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import type { GuardianGeofence } from '../domain/types';
 import type { CurrentLocationSample } from '../domain/validation';
+import { strings, useAppLocale } from '../i18n';
 import type { GeofenceSyncStatus } from '../native/guardianGeofenceSync';
+import type { DuoLayout } from '../layout/duoLayout';
 import { styles } from '../styles/appStyles';
 import { createId } from '../utils/id';
 
 export type NewCurrentLocationPlace = Pick<GuardianGeofence, 'id' | 'name' | 'kind' | 'radiusMeters'>;
 
 const radiusOptions = [150, 300, 500] as const;
-const placeOptions: Array<{
-  kind: GuardianGeofence['kind'];
-  label: string;
-  defaultRadius: (typeof radiusOptions)[number];
-}> = [
-  { kind: 'home', label: '家', defaultRadius: 150 },
-  { kind: 'work', label: '农场', defaultRadius: 500 },
-];
-
-const syncCopy: Record<GeofenceSyncStatus, string> = {
-  idle: '正在准备',
-  syncing: '正在同步',
-  synced: '守护正常',
-  error: '需要处理',
-};
 
 export function PlacesScreen({
   geofences,
   geofenceSyncStatus,
+  guardianReady,
   isGuardianOn,
   isGuardianPaused,
+  layout,
   mode,
   onActivateDeviceMode,
   onAdjustRadius,
@@ -41,8 +30,10 @@ export function PlacesScreen({
 }: {
   geofences: GuardianGeofence[];
   geofenceSyncStatus: GeofenceSyncStatus;
+  guardianReady?: boolean;
   isGuardianOn: boolean;
   isGuardianPaused: boolean;
+  layout?: DuoLayout;
   mode: 'demo' | 'device';
   onActivateDeviceMode: () => void;
   onAdjustRadius: (id: string, radiusMeters: number) => void;
@@ -55,6 +46,17 @@ export function PlacesScreen({
     sample: CurrentLocationSample,
   ) => Promise<void>;
 }) {
+  useAppLocale();
+  const s = strings().places;
+  const placeOptions: Array<{
+    kind: GuardianGeofence['kind'];
+    label: string;
+    defaultRadius: (typeof radiusOptions)[number];
+  }> = [
+    { kind: 'home', label: s.home, defaultRadius: 150 },
+    { kind: 'work', label: s.farm, defaultRadius: 500 },
+  ];
+  const syncCopy: Record<GeofenceSyncStatus, string> = s.syncCopy;
   const [isAdding, setIsAdding] = useState(false);
   const [draftId, setDraftId] = useState(() => createId('place'));
   const [locationStatus, setLocationStatus] = useState<'idle' | 'locating' | 'ready' | 'saving'>(
@@ -62,19 +64,29 @@ export function PlacesScreen({
   );
   const [sample, setSample] = useState<CurrentLocationSample>();
   const [placeKind, setPlaceKind] = useState<GuardianGeofence['kind']>('home');
-  const [placeName, setPlaceName] = useState('家');
+  const [placeName, setPlaceName] = useState(s.home);
   const [customName, setCustomName] = useState('');
   const [radiusMeters, setRadiusMeters] = useState<(typeof radiusOptions)[number]>(150);
   const [isCustomName, setIsCustomName] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [managedPlaceId, setManagedPlaceId] = useState<string>();
-  const guardianActive = isGuardianOn && !isGuardianPaused;
+  const effectiveGuardianReady = guardianReady ?? (isGuardianOn && !isGuardianPaused);
+  const guardianActive = isGuardianOn && !isGuardianPaused && effectiveGuardianReady;
+  const placeNeedsAttention =
+    !isGuardianPaused &&
+    (geofenceSyncStatus === 'error' || (isGuardianOn && !effectiveGuardianReady));
   const placeStatus = isGuardianPaused
-    ? '已暂停'
-    : geofenceSyncStatus === 'synced' && !isGuardianOn
-      ? '正在准备'
-      : syncCopy[geofenceSyncStatus];
+    ? s.statusPaused
+    : geofenceSyncStatus === 'error'
+      ? syncCopy.error
+      : !isGuardianOn
+        ? geofenceSyncStatus === 'synced'
+          ? s.statusPreparing
+          : syncCopy[geofenceSyncStatus]
+        : !effectiveGuardianReady
+          ? s.statusAttention
+          : syncCopy[geofenceSyncStatus];
 
   const resetForm = () => {
     setDraftId(createId('place'));
@@ -82,7 +94,7 @@ export function PlacesScreen({
     setLocationStatus('idle');
     setSample(undefined);
     setPlaceKind('home');
-    setPlaceName('家');
+    setPlaceName(s.home);
     setCustomName('');
     setRadiusMeters(150);
     setIsCustomName(false);
@@ -100,19 +112,19 @@ export function PlacesScreen({
       setLocationStatus('ready');
     } catch (locationError) {
       setLocationStatus('idle');
-      setError(locationError instanceof Error ? locationError.message : '无法获取当前位置，请重试。');
+      setError(locationError instanceof Error ? locationError.message : s.locationFailedFallback);
     }
   };
 
   const beginAdding = () => {
     if (mode === 'demo') {
       Alert.alert(
-        '开始使用真实位置？',
-        '演示地点和演示记录会被清除，之后将使用这台手机的真实位置。',
+        s.switchDeviceTitle,
+        s.switchDeviceBody,
         [
-          { text: '取消', style: 'cancel' },
+          { text: s.cancel, style: 'cancel' },
           {
-            text: '继续',
+            text: s.continueAction,
             onPress: () => {
               onActivateDeviceMode();
               void acquireLocation();
@@ -134,152 +146,159 @@ export function PlacesScreen({
   };
 
   const savePlace = async () => {
-    const name = (isCustomName ? customName : placeName).trim();
+    const presetName = placeOptions.find((option) => option.kind === placeKind)?.label ?? placeName;
+    const name = (isCustomName ? customName : presetName).trim();
     if (!sample || !name || (geofences.length >= 20 && !geofences.some((value) => value.id === draftId))) return;
     setLocationStatus('saving');
     setError('');
     try {
       await onSaveCurrentLocation({ id: draftId, name, kind: placeKind, radiusMeters }, sample);
       resetForm();
-      setMessage(`${name}已添加，周围 ${radiusMeters} 米将自动守护。`);
+      setMessage(s.addedBanner(name, radiusMeters));
     } catch (saveError) {
       setLocationStatus('ready');
-      setError(saveError instanceof Error ? saveError.message : '保存失败，请重试。');
+      setError(saveError instanceof Error ? saveError.message : s.saveFailedFallback);
     }
   };
 
   const confirmRemove = (geofence: GuardianGeofence) =>
-    Alert.alert('删除这个地点？', `删除“${geofence.name}”后，这个区域将不再被守护。`, [
-      { text: '取消', style: 'cancel' },
-      { text: '删除', style: 'destructive', onPress: () => onRemoveGeofence(geofence.id) },
+    Alert.alert(s.confirmRemoveTitle, s.confirmRemoveBody(geofence.name), [
+      { text: s.cancel, style: 'cancel' },
+      { text: s.deleteAction, style: 'destructive', onPress: () => onRemoveGeofence(geofence.id) },
     ]);
 
-  return (
-    <>
-      {geofences.length > 0 ? (
-        <>
-          <View style={styles.placeSummaryCard}>
-            <Text style={styles.placeSummaryEyebrow}>守护地点</Text>
-            <Text style={styles.placeSummaryTitle}>
-              {guardianActive
-                ? `已守护 ${geofences.length} 个地点`
-                : `已设置 ${geofences.length} 个地点`}
-            </Text>
-            <Text style={styles.placeSummaryText}>
-              {isGuardianPaused
-                ? '自动守护已暂停，可在“我的”中恢复。'
-                : '到达或离开这些区域时，会在后台自动记录。'}
-            </Text>
-          </View>
+  const summaryCard =
+    geofences.length > 0 ? (
+      <View style={styles.placeSummaryCard}>
+        <Text style={styles.placeSummaryEyebrow}>{s.summaryEyebrow}</Text>
+        <Text style={styles.placeSummaryTitle}>
+          {guardianActive
+            ? s.summaryActive(geofences.length)
+            : s.summaryConfigured(geofences.length)}
+        </Text>
+        <Text style={styles.placeSummaryText}>
+          {isGuardianPaused
+            ? s.summaryTextPaused
+            : isGuardianOn && !effectiveGuardianReady
+              ? s.summaryTextAttention
+              : s.summaryTextActive}
+        </Text>
+      </View>
+    ) : null;
 
-          <View style={styles.placeList}>
-            {geofences.map((geofence) => {
-              const isManaging = managedPlaceId === geofence.id;
-              return (
-                <View style={styles.placeCard} key={geofence.id}>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    activeOpacity={0.75}
-                    onPress={() => setManagedPlaceId(isManaging ? undefined : geofence.id)}
-                    style={styles.placeCardMain}
+  const placesListSection =
+    geofences.length > 0 ? (
+      <>
+        <View style={styles.placeList}>
+          {geofences.map((geofence) => {
+            const isManaging = managedPlaceId === geofence.id;
+            return (
+              <View style={styles.placeCard} key={geofence.id}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  activeOpacity={0.75}
+                  onPress={() => setManagedPlaceId(isManaging ? undefined : geofence.id)}
+                  style={styles.placeCardMain}
+                >
+                  <View style={styles.placeIcon}>
+                    <Text style={styles.placeIconText}>
+                      {geofence.kind === 'home' ? s.iconHome : geofence.kind === 'work' ? s.iconWork : s.iconWaypoint}
+                    </Text>
+                  </View>
+                  <View style={styles.flexItem}>
+                    <Text style={styles.rowTitle}>{geofence.name}</Text>
+                    <Text style={styles.rowMeta}>{s.radiusFormat(geofence.radiusMeters)}</Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.guardianBadge,
+                      placeNeedsAttention && styles.guardianBadgeWarning,
+                      isGuardianPaused && styles.guardianBadgePaused,
+                    ]}
                   >
-                    <View style={styles.placeIcon}>
-                      <Text style={styles.placeIconText}>
-                        {geofence.kind === 'home' ? '家' : geofence.kind === 'work' ? '农' : '常'}
-                      </Text>
-                    </View>
-                    <View style={styles.flexItem}>
-                      <Text style={styles.rowTitle}>{geofence.name}</Text>
-                      <Text style={styles.rowMeta}>周围 {geofence.radiusMeters} 米</Text>
-                    </View>
-                    <View
+                    <Text
                       style={[
-                        styles.guardianBadge,
-                        geofenceSyncStatus === 'error' && styles.guardianBadgeWarning,
-                        isGuardianPaused && styles.guardianBadgePaused,
+                        styles.guardianBadgeText,
+                        placeNeedsAttention && styles.guardianBadgeWarningText,
+                        isGuardianPaused && styles.guardianBadgePausedText,
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.guardianBadgeText,
-                          geofenceSyncStatus === 'error' && styles.guardianBadgeWarningText,
-                          isGuardianPaused && styles.guardianBadgePausedText,
-                        ]}
-                      >
-                        {placeStatus}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                  {isManaging && (
-                    <View style={styles.placeManagePanel}>
-                      <Text style={styles.formLabel}>守护范围</Text>
-                      <View style={styles.choiceRow}>
-                        {radiusOptions.map((radius) => (
-                          <TouchableOpacity
-                            activeOpacity={0.8}
-                            key={radius}
-                            onPress={() => onAdjustRadius(geofence.id, radius)}
+                      {placeStatus}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+                {isManaging && (
+                  <View style={styles.placeManagePanel}>
+                    <Text style={styles.formLabel}>{s.rangeLabel}</Text>
+                    <View style={styles.choiceRow}>
+                      {radiusOptions.map((radius) => (
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          key={radius}
+                          onPress={() => onAdjustRadius(geofence.id, radius)}
+                          style={[
+                            styles.choiceButton,
+                            geofence.radiusMeters === radius && styles.choiceButtonActive,
+                          ]}
+                        >
+                          <Text
                             style={[
-                              styles.choiceButton,
-                              geofence.radiusMeters === radius && styles.choiceButtonActive,
+                              styles.choiceButtonText,
+                              geofence.radiusMeters === radius && styles.choiceButtonTextActive,
                             ]}
                           >
-                            <Text
-                              style={[
-                                styles.choiceButtonText,
-                                geofence.radiusMeters === radius && styles.choiceButtonTextActive,
-                              ]}
-                            >
-                              {radius} 米
-                            </Text>
-                          </TouchableOpacity>
-                        ))}
-                      </View>
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        onPress={() => confirmRemove(geofence)}
-                        style={styles.textDangerButton}
-                      >
-                        <Text style={styles.textDangerButtonText}>删除这个地点</Text>
-                      </TouchableOpacity>
+                            {s.radiusButton(radius)}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
                     </View>
-                  )}
-                </View>
-              );
-            })}
-          </View>
-
-          {geofenceSyncStatus === 'error' && (
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => void onRetryGeofenceSync()}
-              style={styles.inlineNoticeButton}
-            >
-              <Text style={styles.inlineNoticeTitle}>地点同步失败</Text>
-              <Text style={styles.inlineNoticeText}>点这里重试</Text>
-            </TouchableOpacity>
-          )}
-        </>
-      ) : (
-        <View style={styles.placeEmptyCard}>
-          <View style={styles.emptyPlaceIcon}>
-            <Text style={styles.emptyPlaceIconText}>⌖</Text>
-          </View>
-          <Text style={styles.emptyStateTitle}>还没有守护地点</Text>
-          <Text style={styles.emptyStateText}>请站在想要守护的位置，然后点击下方按钮。</Text>
-          <View style={styles.setupSteps}>
-            {['获取当前位置', '选择守护范围', '保存后自动守护'].map((label, index) => (
-              <View style={styles.setupStep} key={label}>
-                <View style={styles.setupStepNumber}>
-                  <Text style={styles.setupStepNumberText}>{index + 1}</Text>
-                </View>
-                <Text style={styles.setupStepText}>{label}</Text>
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => confirmRemove(geofence)}
+                      style={styles.textDangerButton}
+                    >
+                      <Text style={styles.textDangerButtonText}>{s.deleteButton}</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
-            ))}
-          </View>
+            );
+          })}
         </View>
-      )}
 
+        {geofenceSyncStatus === 'error' && (
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => void onRetryGeofenceSync()}
+            style={styles.inlineNoticeButton}
+          >
+            <Text style={styles.inlineNoticeTitle}>{s.syncFailedTitle}</Text>
+            <Text style={styles.inlineNoticeText}>{s.syncFailedHint}</Text>
+          </TouchableOpacity>
+        )}
+      </>
+    ) : (
+      <View style={styles.placeEmptyCard}>
+        <View style={styles.emptyPlaceIcon}>
+          <Text style={styles.emptyPlaceIconText}>⌖</Text>
+        </View>
+        <Text style={styles.emptyStateTitle}>{s.emptyTitle}</Text>
+        <Text style={styles.emptyStateText}>{s.emptySubtitle}</Text>
+        <View style={styles.setupSteps}>
+          {s.emptySteps.map((label, index) => (
+            <View style={styles.setupStep} key={label}>
+              <View style={styles.setupStepNumber}>
+                <Text style={styles.setupStepNumberText}>{index + 1}</Text>
+              </View>
+              <Text style={styles.setupStepText}>{label}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
+    );
+
+  const actionSection = (
+    <>
       {!!message && <Text style={styles.successText}>{message}</Text>}
 
       {!isAdding ? (
@@ -290,22 +309,22 @@ export function PlacesScreen({
           style={[styles.primaryButton, geofences.length >= 20 && styles.secondaryButtonDisabled]}
         >
           <Text style={styles.primaryButtonText}>
-            {geofences.length >= 20 ? '已达到地点上限' : '添加守护地点'}
+            {geofences.length >= 20 ? s.limitReachedButton : s.addPlaceButton}
           </Text>
         </TouchableOpacity>
       ) : (
         <View style={styles.addPlaceCard}>
           <View style={styles.addPlaceHeader}>
-            <Text style={styles.addPlaceTitle}>添加守护地点</Text>
+            <Text style={styles.addPlaceTitle}>{s.addCardTitle}</Text>
             <TouchableOpacity activeOpacity={0.8} onPress={resetForm}>
-              <Text style={styles.cancelText}>取消</Text>
+              <Text style={styles.cancelText}>{s.cancel}</Text>
             </TouchableOpacity>
           </View>
 
           {locationStatus === 'locating' && (
             <View style={styles.locatingCard}>
-              <Text style={styles.locatingTitle}>正在获取当前位置…</Text>
-              <Text style={styles.locatingText}>请在当前位置稍等片刻。</Text>
+              <Text style={styles.locatingTitle}>{s.locatingTitle}</Text>
+              <Text style={styles.locatingText}>{s.locatingSubtitle}</Text>
             </View>
           )}
 
@@ -317,10 +336,10 @@ export function PlacesScreen({
               {locationStatus === 'idle' && (
                 <View style={styles.errorActions}>
                   <TouchableOpacity activeOpacity={0.8} onPress={() => void acquireLocation()}>
-                    <Text style={styles.linkText}>重新获取</Text>
+                    <Text style={styles.linkText}>{s.retryLocation}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity activeOpacity={0.8} onPress={onOpenSettings}>
-                    <Text style={styles.linkText}>检查定位权限</Text>
+                    <Text style={styles.linkText}>{s.checkPermission}</Text>
                   </TouchableOpacity>
                 </View>
               )}
@@ -332,30 +351,30 @@ export function PlacesScreen({
               <View style={styles.locationSuccessCard}>
                 <Text style={styles.locationSuccessMark}>✓</Text>
                 <View style={styles.flexItem}>
-                  <Text style={styles.locationSuccessTitle}>位置已获取</Text>
+                  <Text style={styles.locationSuccessTitle}>{s.locationAcquired}</Text>
                   <Text style={styles.locationSuccessText}>
-                    精度约 {Math.round(sample.accuracy)} 米
+                    {s.accuracyAbout(Math.round(sample.accuracy))}
                   </Text>
                 </View>
               </View>
 
-              <Text style={styles.formLabel}>这是哪里？</Text>
+              <Text style={styles.formLabel}>{s.whereIsThis}</Text>
               <View style={styles.choiceRowWrap}>
                 {placeOptions.map((option) => (
                   <TouchableOpacity
                     activeOpacity={0.8}
-                    key={option.label}
+                    key={option.kind}
                     onPress={() => choosePlace(option)}
                     style={[
                       styles.choiceButton,
-                      !isCustomName && placeName === option.label && styles.choiceButtonActive,
+                      !isCustomName && placeKind === option.kind && styles.choiceButtonActive,
                     ]}
                   >
                     <Text
                       style={[
                         styles.choiceButtonText,
                         !isCustomName &&
-                          placeName === option.label &&
+                          placeKind === option.kind &&
                           styles.choiceButtonTextActive,
                       ]}
                     >
@@ -374,23 +393,23 @@ export function PlacesScreen({
                   <Text
                     style={[styles.choiceButtonText, isCustomName && styles.choiceButtonTextActive]}
                   >
-                    自定义
+                    {s.custom}
                   </Text>
                 </TouchableOpacity>
               </View>
               {isCustomName && (
                 <TextInput
-                  accessibilityLabel="地点名称"
+                  accessibilityLabel={s.customNameLabel}
                   maxLength={20}
                   onChangeText={setCustomName}
-                  placeholder="输入地点名称"
+                  placeholder={s.customNamePlaceholder}
                   placeholderTextColor="#9A9387"
                   style={styles.input}
                   value={customName}
                 />
               )}
 
-              <Text style={styles.formLabel}>守护范围</Text>
+              <Text style={styles.formLabel}>{s.rangeLabel}</Text>
               <View style={styles.choiceRow}>
                 {radiusOptions.map((radius) => (
                   <TouchableOpacity
@@ -408,13 +427,13 @@ export function PlacesScreen({
                         radiusMeters === radius && styles.choiceButtonTextActive,
                       ]}
                     >
-                      {radius} 米
+                      {s.radiusButton(radius)}
                     </Text>
                   </TouchableOpacity>
                 ))}
               </View>
               <Text style={styles.fieldHelpText}>
-                围栏需要容纳定位误差：家建议 150 米，农场等户外区域建议 500 米。
+                {s.radiusHelp}
               </Text>
 
               <TouchableOpacity
@@ -428,7 +447,7 @@ export function PlacesScreen({
                 ]}
               >
                 <Text style={styles.primaryButtonText}>
-                  {locationStatus === 'saving' ? '正在保存…' : '保存并开始守护'}
+                  {locationStatus === 'saving' ? s.savingButton : s.saveAndStartButton}
                 </Text>
               </TouchableOpacity>
             </>
@@ -437,8 +456,32 @@ export function PlacesScreen({
       )}
 
       {geofences.length > 0 && !isAdding && (
-        <Text style={styles.pageFootnote}>站在新地点附近，即可继续添加。无需查看地图。</Text>
+        <Text style={styles.pageFootnote}>{s.footnote}</Text>
       )}
+    </>
+  );
+
+  if (layout?.paneLayout === 'dual-horizontal' && layout.horizontalSplit && geofences.length > 0) {
+    const pad = layout.contentPaddingHorizontal;
+    const leftPaneWidth = Math.max(0, layout.horizontalSplit.leftWidth - pad);
+    const rightPaneWidth = Math.max(0, layout.horizontalSplit.rightWidth - pad);
+    return (
+      <View style={styles.dualHorizontalRow}>
+        <View style={{ width: leftPaneWidth }}>
+          {summaryCard}
+          {actionSection}
+        </View>
+        <View style={{ width: layout.horizontalSplit.gapWidth }} />
+        <View style={{ width: rightPaneWidth }}>{placesListSection}</View>
+      </View>
+    );
+  }
+
+  return (
+    <>
+      {summaryCard}
+      {placesListSection}
+      {actionSection}
     </>
   );
 }

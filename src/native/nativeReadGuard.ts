@@ -1,4 +1,5 @@
 import { isRecord } from '../domain/validation';
+import { strings } from '../i18n';
 import type { GuardianNativeStatus, PermissionState } from './GuardianNative';
 
 export const NATIVE_READ_TIMEOUT_MS = 8_000;
@@ -8,7 +9,7 @@ export const NATIVE_READ_TIMEOUT_MS = 8_000;
 export function guardedNativeRead<T>(
   read: () => Promise<unknown>,
   parse: (value: unknown) => T,
-  label: string,
+  label: string | (() => string),
   timeoutMs = NATIVE_READ_TIMEOUT_MS,
 ) {
   let inFlight: Promise<T> | undefined;
@@ -18,7 +19,8 @@ export function guardedNativeRead<T>(
       let settled = false;
       const timer = setTimeout(() => {
         settled = true;
-        reject(new Error(`${label}超时，请重试。`));
+        const resolvedLabel = typeof label === 'function' ? label() : label;
+        reject(new Error(strings().native.readTimeout(resolvedLabel)));
       }, timeoutMs);
       Promise.resolve().then(read).then((value) => {
         if (settled) return;
@@ -39,7 +41,7 @@ export function guardedNativeRead<T>(
   };
 }
 
-function invalid(): never { throw new Error('原生状态格式无效，请更新匹配的 App 版本后重试。'); }
+function invalid(): never { throw new Error(strings().native.invalidStatusFormat); }
 function record(value: unknown) {
   if (!isRecord(value)) return invalid();
   return value;

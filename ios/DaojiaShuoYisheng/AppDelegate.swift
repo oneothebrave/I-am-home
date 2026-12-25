@@ -74,11 +74,14 @@ class ReactNativeDelegate: RCTDefaultReactNativeFactoryDelegate {
   override func customize(_ rootView: RCTRootView) {
     rootView.backgroundColor = guardianBackgroundColor
 
-    let loadingView = UIView(frame: UIScreen.main.bounds)
+    GuardianLayoutMetricsCenter.shared.attach(to: rootView)
+
+    let loadingView = UIView(frame: rootView.bounds)
+    loadingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     loadingView.backgroundColor = guardianBackgroundColor
     let title = UILabel()
     title.translatesAutoresizingMaskIntoConstraints = false
-    title.text = "到家了么"
+    title.text = GuardianL10n.bundleString("app.display_name", en: "I Am Home", zh: "到家了么")
     title.textColor = UIColor(red: 31.0 / 255.0, green: 33.0 / 255.0, blue: 29.0 / 255.0, alpha: 1)
     title.font = .systemFont(ofSize: 36, weight: .bold)
     title.textAlignment = .center

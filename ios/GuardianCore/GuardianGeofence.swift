@@ -11,21 +11,40 @@ enum GuardianCoreError: LocalizedError {
     case locationTimedOut
     case invalidLocationSample
     case unavailable
+    case standardModeRequirementsNotMet(String)
     case criticalMessagingUnavailable(String)
 
     var errorDescription: String? {
         switch self {
-        case .invalidConfiguration: return "守护地点配置无效。"
-        case .unsupportedVersion: return "本机守护数据版本不受支持。"
-        case .missingPermissions: return "请先允许此 App 使用定位。"
-        case .missingPreciseLocation: return "请在系统设置中为此 App 开启精确位置。"
-        case .missingBackgroundMode: return "工程尚未启用后台定位能力。"
-        case .locationRequestInProgress: return "正在获取位置，请稍候。"
-        case .locationTimedOut: return "获取当前位置超时，请到开阔处后重试。"
-        case .invalidLocationSample: return "当前位置过旧或精度不足 100 米，请稍后重试。"
-        case .unavailable: return "当前设备无法使用所需的定位能力。"
+        case .invalidConfiguration:
+            return GuardianL10n.text(en: "Invalid guardian place configuration.", zh: "守护地点配置无效。")
+        case .unsupportedVersion:
+            return GuardianL10n.text(en: "Unsupported local guardian data version.", zh: "本机守护数据版本不受支持。")
+        case .missingPermissions:
+            return GuardianL10n.text(en: "Please allow Location access for this app first.", zh: "请先允许此 App 使用定位。")
+        case .missingPreciseLocation:
+            return GuardianL10n.text(en: "Please enable Precise Location for this app in Settings.", zh: "请在系统设置中为此 App 开启精确位置。")
+        case .missingBackgroundMode:
+            return GuardianL10n.text(en: "Background location capability is not enabled in this build.", zh: "工程尚未启用后台定位能力。")
+        case .locationRequestInProgress:
+            return GuardianL10n.text(en: "Getting current location. Please wait.", zh: "正在获取位置，请稍候。")
+        case .locationTimedOut:
+            return GuardianL10n.text(en: "Location request timed out. Move to an open area and try again.", zh: "获取当前位置超时，请到开阔处后重试。")
+        case .invalidLocationSample:
+            return GuardianL10n.text(en: "Current location is stale or accuracy is worse than 100 m. Please try again.", zh: "当前位置过旧或精度不足 100 米，请稍后重试。")
+        case .unavailable:
+            return GuardianL10n.text(en: "Required location services are unavailable on this device.", zh: "当前设备无法使用所需的定位能力。")
+        case .standardModeRequirementsNotMet(let message): return message
         case .criticalMessagingUnavailable(let message): return message
         }
+    }
+
+    static func safeSummary(for error: Error) -> String {
+        if let coreError = error as? GuardianCoreError {
+            return coreError.errorDescription ?? GuardianL10n.text(en: "Native guardian operation failed.", zh: "原生守护操作失败。")
+        }
+        let nsError = error as NSError
+        return "\(nsError.domain) (\(nsError.code))"
     }
 }
 

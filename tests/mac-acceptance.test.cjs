@@ -80,15 +80,18 @@ test('Simulator listing is read-only and excludes unavailable and non-iOS device
 
 test('Native result summary rejects zero, missing, failed, skipped and mismatched tests', () => {
   assert.deepEqual(validateTestSummary(JSON.stringify(passed), 65), { total: 65, passed: 65, failed: 0, skipped: 0 });
+  const xcode27Passed = { result: 'Passed', totalTestCount: 65, passedTests: 65, failedTests: 0, skippedTests: 0, expectedFailures: 0 };
+  assert.deepEqual(validateTestSummary(JSON.stringify(xcode27Passed), 65), { total: 65, passed: 65, failed: 0, skipped: 0 });
   for (const patch of [{ testResult: 'Failed' }, { totalTestCount: 0 }, { passedTests: 64 },
-    { skippedTests: 1 }, { failedTests: 1 }, { passedTests: '65' }, { totalTestCount: 66 }])
+    { skippedTests: 1 }, { failedTests: 1 }, { passedTests: '65' }, { totalTestCount: 66 }, { expectedFailures: 1 }])
     assert.throws(() => validateTestSummary(JSON.stringify({ ...passed, ...patch }), 65));
+  assert.throws(() => validateTestSummary(JSON.stringify({ ...xcode27Passed, result: 'Failed' }), 65));
   assert.throws(() => validateTestSummary('{}', 65));
   assert.throws(() => validateTestSummary(JSON.stringify(passed), 0));
 });
 
-test('Actual checked-in XCTest declarations are all wired, currently 73 (not executed here)', () => {
-  assert.equal(inspectRepository(root, repoIO()), 73);
+test('Actual checked-in XCTest declarations are all wired, currently 81 (not executed here)', () => {
+  assert.equal(inspectRepository(root, repoIO()), 81);
 });
 
 test('Repository preflight refuses missing dependencies, mismatched Pods and unwired tests', () => {

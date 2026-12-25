@@ -1,3 +1,4 @@
+import { strings } from '../i18n';
 import type { GuardianConfig, GuardianSchedule } from './types';
 import type { PermissionState } from '../native/GuardianNative';
 
@@ -21,12 +22,13 @@ export function standardModeBlocker(
   permissions: PermissionState | undefined,
   geofencesSynced: boolean,
 ): string | undefined {
+  const s = strings().monitoringPolicy;
   if (!config.geofences.some((fence) => fence.kind === 'home'))
-    return '请先添加真实的“家”地点。';
-  if (config.contacts.length === 0) return '请先添加至少一位家人联系方式。';
-  if (permissions?.location !== 'always') return '请先把定位权限设为“始终允许”。';
-  if (permissions.locationAccuracy !== 'full') return '请先开启精确位置。';
-  if (permissions.backgroundRefresh !== 'available') return '请先开启后台 App 刷新。';
-  if (!geofencesSynced) return '请等待守护地点同步成功。';
+    return s.needHome;
+  if (config.contacts.length === 0) return s.needContact;
+  if (permissions?.location !== 'always') return s.needAlwaysLocation;
+  if (permissions.locationAccuracy !== 'full') return s.needPreciseLocation;
+  if (permissions.backgroundRefresh !== 'available') return s.needBackgroundRefresh;
+  if (!geofencesSynced) return s.waitGeofenceSync;
   return undefined;
 }

@@ -18,11 +18,13 @@ final class GuardianStorageProtectionTests: XCTestCase {
     }
 
     private func assertProtected(_ url: URL, file: StaticString = #filePath, line: UInt = #line) throws {
+        #if !targetEnvironment(simulator)
         let attributes = try manager.attributesOfItem(atPath: url.path)
         let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue ??
             (attributes[.protectionKey] as? String)
         XCTAssertEqual(protection, FileProtectionType.completeUntilFirstUserAuthentication.rawValue,
                        file: file, line: line)
+        #endif
         XCTAssertEqual(try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
             .isExcludedFromBackup, true, file: file, line: line)
     }

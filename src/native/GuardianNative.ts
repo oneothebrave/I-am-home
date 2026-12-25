@@ -1,4 +1,5 @@
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import { strings } from '../i18n';
 import type { GuardianConfig } from '../domain/types';
 import type { NativeEventQueue } from './guardianEventSync';
 import { guardedNativeRead, parseGuardianNativeStatus, parsePermissionState } from './nativeReadGuard';
@@ -55,6 +56,7 @@ export type GuardianNativeModule = NativeEventQueue & {
   requestCriticalMessagingAuthorization: () => Promise<void>;
   refreshCriticalMessagingAuthorization: () => Promise<void>;
   getCurrentStatus: () => Promise<GuardianNativeStatus>;
+  getLayoutMetrics?: () => Promise<unknown>;
   sendSOS: () => Promise<void>;
 };
 
@@ -62,7 +64,7 @@ const guardedModules = new WeakMap<object, GuardianNativeModule>();
 
 export function getGuardianNative(): GuardianNativeModule {
   const native = Platform.OS === 'ios' ? NativeModules.GuardianNative : undefined;
-  if (!native) throw new Error('当前环境尚未接入 iOS 守护模块。');
+  if (!native) throw new Error(strings().native.missingModule);
   let guarded = guardedModules.get(native);
   if (!guarded) {
     // Native host objects may expose methods lazily/non-enumerably. Delegate
@@ -70,12 +72,12 @@ export function getGuardianNative(): GuardianNativeModule {
     const delegate = <K extends keyof GuardianNativeModule>(method: K): GuardianNativeModule[K] =>
       ((...args: unknown[]) => {
         const operation = native[method];
-        if (typeof operation !== 'function') throw new Error('当前原生模块缺少所需接口，请更新 App 后重试。');
+        if (typeof operation !== 'function') throw new Error(strings().native.missingMethod);
         return operation.apply(native, args);
       }) as GuardianNativeModule[K];
     guarded = {
-      getPermissions: guardedNativeRead(delegate('getPermissions'), parsePermissionState, '读取系统权限'),
-      getCurrentStatus: guardedNativeRead(delegate('getCurrentStatus'), parseGuardianNativeStatus, '读取守护状态'),
+      getPermissions: guardedNativeRead(delegate('getPermissions'), parsePermissionState, () => strings().native.readPermissionsLabel),
+      getCurrentStatus: guardedNativeRead(delegate('getCurrentStatus'), parseGuardianNativeStatus, () => strings().native.readStatusLabel),
       addListener: delegate('addListener'),
       removeListeners: delegate('removeListeners'),
       requestPermissions: delegate('requestPermissions'),
@@ -96,6 +98,7 @@ export function getGuardianNative(): GuardianNativeModule {
       refreshCriticalMessagingAuthorization: delegate('refreshCriticalMessagingAuthorization'),
       getPendingEvents: delegate('getPendingEvents'),
       acknowledgeEvents: delegate('acknowledgeEvents'),
+      getLayoutMetrics: delegate('getLayoutMetrics'),
       sendSOS: delegate('sendSOS'),
     };
     guardedModules.set(native, guarded);

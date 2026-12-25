@@ -77,6 +77,9 @@ RCT_EXTERN_METHOD(requestCriticalMessagingAuthorization:(RCTPromiseResolveBlock)
 RCT_EXTERN_METHOD(refreshCriticalMessagingAuthorization:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(getLayoutMetrics:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(sendSOS:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 

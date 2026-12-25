@@ -19,7 +19,11 @@
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		761780EF2CA45674006654EE /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EE2CA45674006654EE /* SceneDelegate.swift */; };
-		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
+		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000003 /* LaunchScreen.storyboard */; };
+		C10000000000000000000001 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000001 /* InfoPlist.strings */; };
+		C10000000000000000000002 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000002 /* Localizable.strings */; };
+		A1000000000000000000000C /* GuardianLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* GuardianLocalization.swift */; };
+		A10000000000000000000019 /* GuardianLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* GuardianLocalization.swift */; };
 		A10000000000000000000001 /* GuardianEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* GuardianEvent.swift */; };
 		A10000000000000000000002 /* GuardianEventStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* GuardianEventStore.swift */; };
 		A10000000000000000000003 /* GuardianGeofence.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* GuardianGeofence.swift */; };
@@ -65,7 +69,14 @@
 		5DCACB8F33CDC322A6C60F78 /* libPods-DaojiaShuoYisheng.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-DaojiaShuoYisheng.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = DaojiaShuoYisheng/AppDelegate.swift; sourceTree = "<group>"; };
 		761780EE2CA45674006654EE /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = DaojiaShuoYisheng/SceneDelegate.swift; sourceTree = "<group>"; };
-		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = DaojiaShuoYisheng/LaunchScreen.storyboard; sourceTree = "<group>"; };
+		81AB9BB72411601600AC10FF /* Base */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = Base; path = DaojiaShuoYisheng/LaunchScreen.storyboard; sourceTree = "<group>"; };
+		C20000000000000000000001 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = DaojiaShuoYisheng/en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		C20000000000000000000002 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "DaojiaShuoYisheng/zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		C20000000000000000000003 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = DaojiaShuoYisheng/en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		C20000000000000000000004 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "DaojiaShuoYisheng/zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		C20000000000000000000005 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = DaojiaShuoYisheng/en.lproj/LaunchScreen.strings; sourceTree = "<group>"; };
+		C20000000000000000000006 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "DaojiaShuoYisheng/zh-Hans.lproj/LaunchScreen.strings"; sourceTree = "<group>"; };
+		A2000000000000000000000E /* GuardianLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuardianLocalization.swift; sourceTree = "<group>"; };
 		A20000000000000000000001 /* GuardianEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuardianEvent.swift; sourceTree = "<group>"; };
 		A20000000000000000000002 /* GuardianEventStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuardianEventStore.swift; sourceTree = "<group>"; };
 		A20000000000000000000003 /* GuardianGeofence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuardianGeofence.swift; sourceTree = "<group>"; };
@@ -107,7 +118,9 @@
 				761780EC2CA45674006654EE /* AppDelegate.swift */,
 				761780EE2CA45674006654EE /* SceneDelegate.swift */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
-				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
+				C30000000000000000000001 /* InfoPlist.strings */,
+				C30000000000000000000002 /* Localizable.strings */,
+				C30000000000000000000003 /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
 			);
 			name = DaojiaShuoYisheng;
@@ -170,6 +183,7 @@
 				B20000000000000000000001 /* GuardianStorageProtection.swift */,
 				B20000000000000000000003 /* GuardianStorageIntegrity.swift */,
 				A2000000000000000000000C /* GuardianCriticalMessaging.swift */,
+				A2000000000000000000000E /* GuardianLocalization.swift */,
 			);
 			path = GuardianCore;
 			sourceTree = "<group>";
@@ -257,6 +271,7 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				"zh-Hans",
 				Base,
 			);
 			mainGroup = 83CBB9F61A601CBA00E9B192;
@@ -276,6 +291,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
+				C10000000000000000000001 /* InfoPlist.strings in Resources */,
+				C10000000000000000000002 /* Localizable.strings in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				FCD397D5AA59D013AC86E02F /* PrivacyInfo.xcprivacy in Resources */,
 			);
@@ -385,6 +402,7 @@
 				B10000000000000000000001 /* GuardianStorageProtection.swift in Sources */,
 				B10000000000000000000004 /* GuardianStorageIntegrity.swift in Sources */,
 				A1000000000000000000000A /* GuardianCriticalMessaging.swift in Sources */,
+				A1000000000000000000000C /* GuardianLocalization.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -404,6 +422,7 @@
 				B10000000000000000000002 /* GuardianStorageProtection.swift in Sources */,
 				B10000000000000000000005 /* GuardianStorageIntegrity.swift in Sources */,
 				A10000000000000000000017 /* GuardianCriticalMessaging.swift in Sources */,
+				A10000000000000000000019 /* GuardianLocalization.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -416,6 +435,37 @@
 			targetProxy = A60000000000000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		C30000000000000000000001 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				C20000000000000000000001 /* en */,
+				C20000000000000000000002 /* zh-Hans */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+		C30000000000000000000002 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				C20000000000000000000003 /* en */,
+				C20000000000000000000004 /* zh-Hans */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		C30000000000000000000003 /* LaunchScreen.storyboard */ = {
+			isa = PBXVariantGroup;
+			children = (
+				81AB9BB72411601600AC10FF /* Base */,
+				C20000000000000000000005 /* en */,
+				C20000000000000000000006 /* zh-Hans */,
+			);
+			name = LaunchScreen.storyboard;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		13B07F941A680F5B00A75B9A /* Debug */ = {

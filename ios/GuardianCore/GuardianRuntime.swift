@@ -110,7 +110,7 @@ private final class GuardianBackgroundScheduler {
         } catch {
             scheduledDate = nil
             GuardianReliabilityDiagnostics.recordNextCheck(nil)
-            NSLog("Guardian background check scheduling failed: %@", String(describing: error))
+            NSLog("Guardian background check scheduling failed: %@", GuardianCoreError.safeSummary(for: error))
         }
     }
 }
@@ -292,6 +292,6 @@ final class GuardianBootstrap: NSObject {
     @objc static func restore(reason: String) {
         precondition(Thread.isMainThread)
         do { try GuardianRuntime.shared.restore(reason: reason) }
-        catch { NSLog("Guardian restore failed: %@", String(describing: error)) }
+        catch { NSLog("Guardian restore failed: %@", GuardianCoreError.safeSummary(for: error)) }
     }
 }

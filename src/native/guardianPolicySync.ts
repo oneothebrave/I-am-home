@@ -1,4 +1,5 @@
 import type { GuardianSchedule } from '../domain/types';
+import { strings } from '../i18n';
 
 // Preserve order across quick edits; a failed write remains visible and can be retried.
 export function startGuardianPolicySync(native: {
@@ -10,7 +11,7 @@ export function startGuardianPolicySync(native: {
     update(schedule: GuardianSchedule) {
       const snapshot = { ...schedule };
       const result = queue.then(() => {
-        if (stopped) throw new Error('守护规则同步已停止。');
+        if (stopped) throw new Error(strings().native.policySyncStopped);
         return native.setMonitoringPolicy(snapshot);
       });
       queue = result.catch(() => undefined);

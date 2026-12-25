@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "I Am Home";
+"NSLocationWhenInUseUsageDescription" = "Used to set your home and work locations and check when you enter or leave them while monitoring is active.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Needed so background monitoring can record significant location changes and geofence transitions even when the app is not open.";
+"NSMotionUsageDescription" = "Used with motion signals to detect prolonged inactivity away from home.";
+"NSCriticalMessagingUsageDescription" = "Used to send critical SMS alerts to your designated family contacts if an emergency or potential risk is detected.";

@@ -1,12 +1,12 @@
 # 底层存储完整性与 Mac 验收入口
 
-更新时间：2026-09-29。Windows 项目目录 `E:\I-am-home`。本轮完成源码和 Windows 验证；**没有运行 Xcode、Swift XCTest 或真机测试**。适老化未开发，真实短信开关仍为 `false`，JS v4 / 原生 v6 不变。
+更新时间：2026-10-16。本文描述当前完整性协议与验收流程；本机依赖已完成配置，但尚未安装模拟器运行时、执行原生测试或构建。最新环境与验证结果见 [README 当前状态与验证基线](../README.md#当前状态与验证基线)。真实短信仍关闭，JS schema v4 / 原生 v6 不变。
 
-## 已解决的缺口
+## 完整性检查
 
 锁定的 AsyncStorage 3.1.1 默认兼容后端有两处可能把损坏当作空数据：`_ensureSetup` 遇到不可解析的 manifest 会创建空内存字典；`_getValueForKey` 遇到外置值文件缺失会移除内存索引并返回空值。仅校验 JS JSON 和文件保护属性无法拦截这些情况。
 
-新 `GuardianStorageIntegrity.swift` 在调用库之前检查固定目录、manifest 类型及本应用数据项，在成功返回后核对实际落盘值。库失败也检查可能已产生的文件，但不记录为操作成功。不修改依赖源码，不自动把损坏数据恢复为默认配置。
+`GuardianStorageIntegrity.swift` 在调用库之前检查固定目录、manifest 类型及本应用数据项，在成功返回后核对实际落盘值。库失败也检查可能已产生的文件，但不记录为操作成功。不修改依赖源码，不自动把损坏数据恢复为默认配置。
 
 | 情况 | 当前行为 |
 | --- | --- |
@@ -38,18 +38,17 @@ checkLocalStorage({
 - 后置失败时写入可能已经发生，不承诺回滚或“旧数据一定未改变”；页面不确认保存成功，内存继续保留待重试状态。检查不能防止外部在两次检查之间改动文件。
 - 保守检查包括所有现存旧目录；旧目录损坏也可能阻止当前可读数据的普通访问。不要通过卸载 App、手动删整个目录来绕过；先用合成容器复现并制定保留数据的恢复方案。
 - 历史副本清理器只删本应用键和外置文件。库本身的初始化仍有旧目录选择/迁移逻辑；Swift 测试只模拟目录复制，**不证明完整 AsyncStorage 升级迁移已验收**。库升级必须重新审查。
-- 本轮不改变原生风险规则，也不证明后台唤醒、文件保护、备份或真实短信可用。
+- 完整性检查不证明后台唤醒、文件保护、备份或真实短信可用。
 
 ## Mac 一次执行完整验收
 
-先按 [HANDOFF 环境准备](../HANDOFF.md#验证基线与迁移环境) 安装项目依赖。脚本不下载工具、SDK 或依赖，不执行 pod install，不切换 Xcode，不修改签名，也不删除缓存。环境要求沿用项目基线：完整 Xcode 27+、符合 engines 的 Node、mise Ruby 3.3.12、Bundler 依赖及与 Podfile.lock 一致的 Pods。
+先按 [README 环境准备](../README.md#环境准备与开发入口) 安装项目依赖。脚本不下载工具、SDK 或依赖，不执行 pod install，不切换 Xcode，不修改签名，也不删除缓存。环境要求沿用项目基线：完整 Xcode 27+、符合 engines 的 Node、mise Ruby 3.3.12、Bundler 依赖及与 Podfile.lock 一致的 Pods。
 
 脚本对子进程显式关闭 mise 的 `auto_install` / `exec_auto_install`，并使用 Bundler frozen 模式，避免环境检查隐式安装工具或改写锁文件；不会改动用户的全局设置。[mise 官方设置说明](https://mise.jdx.dev/configuration/settings.html#auto-install)
 
-Windows 可先查看流程（不运行工具、不写文件）：
+任意支持 Node 的环境可先查看流程（不运行工具、不写文件）：
 
-```powershell
-Set-Location E:\I-am-home
+```bash
 npm run check:mac -- --plan
 ```
 
@@ -62,7 +61,7 @@ npm run check:mac -- --simulator <从上一步复制的UUID>
 
 第二条是完整验收命令；将占位符替换成真实 UUID 后执行。只接受当前可用的 iOS 模拟器，不会自动改用 iPhone、创建/清空模拟器或申请签名权限。Xcode 测试会使用指定模拟器的测试容器，不要把个人资料放入该测试环境。
 
-执行顺序：环境与测试工程接线 → `npm run check:all` → Debug XCTest → 读取 `.xcresult` 摘要 → Release 模拟器编译。原生通过数量必须与当前测试源声明完全一致（目前 65），失败/跳过必须为零；零测试、少测、结果格式未知、工具错误均失败，不继续宣称验收成功。
+执行顺序：环境与测试工程接线 → `npm run check:all` → Debug XCTest → 读取 `.xcresult` 摘要 → Release 模拟器编译。原生通过数量必须与当前测试源声明完全一致（当前 73 项），失败/跳过必须为零；零测试、少测、结果格式未知、工具错误均失败，不继续宣称验收成功。
 
 输出在 `.build/mac-acceptance/<时间与随机后缀>/`，每次独立目录、不覆盖旧结果：
 
@@ -72,10 +71,10 @@ npm run check:mac -- --simulator <从上一步复制的UUID>
 
 采用 Apple 提供的 [Xcode 命令行工具](https://developer.apple.com/documentation/xcode/xcode-command-line-tool-reference) 与 [xcresulttool 测试摘要入口](https://developer.apple.com/documentation/xcode-release-notes/xcode-16_3-release-notes)。摘要校验遇到新版格式变化时明确失败，需在 Mac 核对实际输出后更新，不能跳过验证。
 
-## 本轮验证与 Mac 剩余验收
+## 回归范围与剩余验收
 
-- `npm run check:all`：8 组发布防错检查、TypeScript 检查、**205 项 Node/React 测试**与 iOS JavaScript 打包通过。较前轮 181 项增加 24 项：存储接口/失败隔离 6、整页恢复 2、Mac 验收脚本 16。
-- 新增 16 项 Swift XCTest 源码，总计 **65 项**；检查了工程接线，未编译运行。测试只使用合成数据和独立临时目录。
-- Windows 已验证脚本的计划展示、非 Mac 拦截、流程顺序、失败日志、禁止零测试/跳过误报和安全参数；模拟的 Mac 输出不能算实际 Mac 通过。
-- Mac 首次运行须核对脚本与当前 Xcode 的兼容性；然后按 [文件保护验收矩阵](local-storage-protection.md#mac--iphone-必做验收) 做真实 AsyncStorage 覆盖升级、内联/外置切换、旧目录迁移、损坏注入及清除中断。增加存在性标记损坏/丢失、旧副本冲突、库缓存与磁盘不一致的测试。
-- 模拟器全部通过后，仍须同 bundle ID 的 iPhone 覆盖安装和锁屏/重启/后台/备份实测；脚本不会执行这些步骤，不等于可发布。未申请 Critical Messaging 时继续保持真实发送关闭。
+JS 回归覆盖流程预览、非 Mac 拦截、执行顺序、失败日志、测试数量/失败/跳过的严格核对及安全参数。模拟输出只验证脚本逻辑，不能证明 Xcode 真实执行通过。Swift 测试源码使用合成数据和独立临时目录验证底层损坏、磁盘核对与存在性标记。
+
+Mac 首跑须核对脚本与当前 Xcode 的兼容性；然后按 [文件保护验收矩阵](local-storage-protection.md#mac--iphone-必做验收) 做真实 AsyncStorage 覆盖升级、内联/外置切换、旧目录迁移、损坏注入及清除中断，补充存在性标记损坏/丢失、旧副本冲突和库缓存与磁盘不一致的检查。
+
+模拟器全部通过后，仍须同 bundle ID 的 iPhone 覆盖安装及锁屏、重启、后台和备份实测。脚本不执行这些步骤，不能据此判定可发布；未申请 Critical Messaging 时继续保持真实发送关闭。

@@ -20,7 +20,8 @@ const { createGuardianRepository } = load('src/storage/guardianRepository.ts');
 const { createMemoryGuardianStorage } = load('src/storage/guardianStorage.ts');
 const { createInitialStoredState } = load('src/storage/guardianSchema.ts');
 const { OverviewScreen } = load('src/screens/OverviewScreen.tsx');
-const { guardianDiagnosticsSummary, buildGuardianDiagnosticReport, buildGuardianRecentConfirmation } =
+const { guardianDiagnosticsSummary, buildGuardianDiagnosticReport, buildGuardianRecentConfirmation,
+  buildGuardianTodayTimeline, buildGuardianLatestRiskTimeline } =
   load('src/screens/DiagnosticsScreen.tsx');
 const { getStatusTone } = load('src/domain/guardianRules.ts');
 const now = Date.parse('2026-09-28T10:00:00Z'), day = 86400000;
@@ -144,4 +145,50 @@ test('time inconsistency is visible instead of a healthy shield, without changin
     assert.match(copy, /设备时间需要确认/);
     assert.doesNotMatch(copy, /✓|状态正常|守护已暂停/);
   } finally { await act(async () => renderer.unmount()); }
+});
+
+test('near-future risk events within 5 seconds cannot be skipped while reporting safe', () => {
+  for (const riskType of ['SOS_SENT', 'NO_MOTION_FOR_LONG_TIME', 'LOW_BATTERY', 'LOCATION_LOST']) {
+    const events = [
+      event('past-safe', 'MOTION_DETECTED', now - 60000),
+      event('near-future-risk', riskType, now + 2000),
+    ];
+    const snapshot = buildGuardianSnapshot(events, { now });
+    assert.equal(snapshot.clockUncertain, true, riskType);
+    assert.equal(snapshot.status, 'unknown', riskType);
+    const diagInput = {
+      mode: 'device', now, geofenceSyncStatus: 'synced', geofenceCount: 1,
+      currentLocationState: 'idle', events,
+    };
+    assert.equal(guardianDiagnosticsSummary(diagInput).title, '设备时间需要确认', riskType);
+    assert.match(buildGuardianDiagnosticReport(diagInput), /存在晚于当前时间的记录/);
+  }
+});
+
+test('diagnostics filter future events while preserving valid past confirmations after rollback', () => {
+  const events = [
+    event('past-risk', 'LOW_BATTERY', now - 120000, { title: '过去低电量' }),
+    event('past-motion', 'MOTION_DETECTED', now - 30000, { title: '过去有效活动', source: 'pedometer' }),
+    event('future-motion', 'MOTION_DETECTED', now + 60000, { title: '未来错误活动', source: 'pedometer' }),
+    event('future-risk', 'NO_MOTION_FOR_LONG_TIME', now + 120000, { title: '未来错误风险', source: 'motion' }),
+  ];
+  const input = {
+    mode: 'device',
+    now,
+    geofenceSyncStatus: 'synced',
+    geofenceCount: 1,
+    currentLocationState: 'ready',
+    currentLocation: { latitude: 30, longitude: 120, accuracy: 8, timestamp: new Date(now + 60000).toISOString() },
+    events,
+  };
+  const recent = buildGuardianRecentConfirmation(input);
+  assert.equal(recent?.title, '过去有效活动');
+  const today = buildGuardianTodayTimeline(input);
+  assert.ok(today.some((item) => item.title === '过去有效活动'));
+  assert.ok(today.every((item) => item.at <= now && item.title !== '未来错误活动'));
+  const latestRisk = buildGuardianLatestRiskTimeline(input);
+  assert.equal(latestRisk[0]?.title, '过去低电量');
+  const report = buildGuardianDiagnosticReport(input);
+  assert.match(report, /最近风险：[^\n]*低电量/);
+  assert.match(report, /可信活动：[^\n]*计步器/);
 });

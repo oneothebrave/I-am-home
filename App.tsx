@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { getStatusTone } from './src/domain/guardianRules';
+import { orderGuardianEvents } from './src/domain/guardianProjection';
 import { isWithinGuardianWindow } from './src/domain/guardianSchedule';
 import { standardModeBlocker } from './src/domain/monitoringPolicy';
 import type { GuardianSchedule } from './src/domain/types';
@@ -40,6 +41,7 @@ import {
   startGuardianGeofenceSync,
   type GeofenceSyncStatus,
 } from './src/native/guardianGeofenceSync';
+import { useDuoLayout } from './src/native/layoutMetrics';
 import { MyScreen } from './src/screens/MyScreen';
 import { DataManagementScreen } from './src/screens/DataManagementScreen';
 import { describeCurrentPlace, OverviewScreen } from './src/screens/OverviewScreen';
@@ -48,14 +50,11 @@ import { createGuardianStore } from './src/state/guardianStore';
 import { useGuardian } from './src/state/useGuardian';
 import { guardianRepository } from './src/storage/guardianRepository';
 import { styles } from './src/styles/appStyles';
+import { strings, useAppLocale } from './src/i18n';
 
+const allowedPlaceRadii = new Set([150, 300, 500]);
 const store = createGuardianStore(guardianRepository);
 type TabKey = 'status' | 'places' | 'me';
-const tabs: Array<{ key: TabKey; label: string }> = [
-  { key: 'status', label: '状态' },
-  { key: 'places', label: '地点' },
-  { key: 'me', label: '我的' },
-];
 
 function describeDeviceGuardian(
   control: GuardianControlState,
@@ -66,34 +65,47 @@ function describeDeviceGuardian(
   isInActiveWindow: boolean,
   activeWindowLabel: string,
   isPaused: boolean,
+  policyReady: boolean,
+  hasStorageError: boolean,
+  hasNativeError: boolean,
+  nativeRiskActive: boolean,
 ) {
-  if (isPaused) return '已由你暂停；恢复后会继续在后台守护。';
-  if (geofenceCount === 0) return '添加至少一个守护地点后会自动开始。';
+  const s = strings().app.deviceGuardian;
+  if (isPaused) return s.paused;
+  if (geofenceCount === 0) return s.noGeofences;
   if (!permissions || control.phase === 'unknown' || control.phase === 'checking')
-    return '正在确认设备状态。';
-  if (control.phase === 'starting') return '正在启动后台守护。';
-  if (control.phase === 'stopping') return '正在暂停后台守护。';
-  if (control.phase === 'error') return `守护遇到问题：${control.error ?? '请重试'}`;
-  if (permissions.location !== 'always') return '需要把定位权限设为“始终允许”。';
-  if (permissions.locationAccuracy !== 'full') return '需要在系统设置中开启精确位置。';
-  if (permissions.backgroundRefresh !== 'available')
-    return '需要开启“后台 App 刷新”，否则 iOS 无法在 App 未运行时恢复守护。';
-  if (geofenceSyncStatus === 'error') return '守护地点同步失败，请重试。';
-  if (geofenceSyncStatus !== 'synced') return '正在准备守护地点。';
+    return s.checking;
+  if (control.phase === 'starting') return s.starting;
+  if (control.phase === 'stopping') return s.stopping;
+  if (control.phase === 'error') return s.error(control.error);
+  if (permissions.location !== 'always') return s.needAlwaysLocation;
+  if (permissions.locationAccuracy !== 'full') return s.needPreciseLocation;
+  if (permissions.backgroundRefresh !== 'available') return s.needBackgroundRefresh;
+  if (geofenceSyncStatus === 'error') return s.geofenceSyncError;
+  if (geofenceSyncStatus !== 'synced') return s.geofenceSyncPending;
+  if (!policyReady) return s.policySyncing;
+  if (hasStorageError) return s.storageError;
+  if (nativeRiskActive) return s.nativeRiskActive;
+  if (hasNativeError) return s.nativeError;
   if (control.nativeStatus?.isGuardianOn && control.nativeStatus.isMonitoring) {
-    if (!hasHomeGeofence)
-      return '设置一个“家”地点后，才会启用家外长时间停留判断。';
-    if (!isInActiveWindow)
-      return `地点守护仍在运行；当前不在 ${activeWindowLabel} 守护时段，家外无活动判断已暂停。`;
-    if (permissions.motion !== 'authorized')
-      return '允许“运动与健身”后，家外停留判断会更可靠。';
-    return '';
+    if (!hasHomeGeofence) return s.needHomePlace;
+    if (!isInActiveWindow) return s.outsideWindow(activeWindowLabel);
+    if (permissions.motion !== 'authorized') return s.recommendMotion;
+    return s.activeMonitoring;
   }
-  if (control.nativeStatus?.isGuardianOn) return '守护已开启，正在恢复后台运行。';
-  return '准备完成，正在自动启动守护。';
+  if (control.nativeStatus?.isGuardianOn) return s.restoringBackground;
+  return s.autoStarting;
 }
 
 function App(): React.JSX.Element {
+  useAppLocale();
+  const s = strings();
+  const tabs: Array<{ key: TabKey; label: string }> = [
+    { key: 'status', label: s.tabs.status },
+    { key: 'places', label: s.tabs.places },
+    { key: 'me', label: s.tabs.me },
+  ];
+  const duoLayout = useDuoLayout();
   const [activeTab, setActiveTab] = useState<TabKey>('status');
   const [now, setNow] = useState(Date.now());
   const [nativeError, setNativeError] = useState('');
@@ -131,7 +143,7 @@ function App(): React.JSX.Element {
   const deviceDataReady = mode !== 'device' || nativeDataChecked;
   const canUseData = () => !dataDeletionLock.current && !store.getSnapshot().data.dataDeletionPending;
   const ensureDataAvailable = (epoch = dataEpoch.current) => {
-    if (!canUseData() || epoch !== dataEpoch.current) throw new Error('数据操作已取消，请先完成本机数据清除。');
+    if (!canUseData() || epoch !== dataEpoch.current) throw new Error(strings().app.operationCancelledForClear);
   };
   const hasHomeGeofence = config.geofences.some((fence) => fence.kind === 'home');
 
@@ -279,7 +291,7 @@ function App(): React.JSX.Element {
       })().catch((error) => { if (!cancelled && canUseData()) setNativeError(String(error)); });
       void refreshPermissions();
       void refreshCriticalMessaging();
-      if (!store.getSnapshot().data.isGuardianPaused || store.getSnapshot().data.config.geofences.length)
+      if (store.getSnapshot().data.config.geofences.length > 0)
         void refreshCurrentPlace(eventSync);
       void control.refresh().catch(() => undefined);
       const removeErrors = subscribeToGuardianErrors((event) => {
@@ -292,10 +304,13 @@ function App(): React.JSX.Element {
       const appState = AppState.addEventListener('change', (value) => {
         if (value === 'active') {
           setNow(Date.now());
+          if (store.getSnapshot().saveStatus !== 'error') setNativeError('');
           void eventSync.retry();
           void refreshPermissions();
           void refreshCriticalMessaging();
-          void refreshCurrentPlace(eventSync);
+          const latest = store.getSnapshot().data;
+          if (!latest.isGuardianPaused && latest.config.geofences.length > 0)
+            void refreshCurrentPlace(eventSync);
           void control.refresh().catch(() => undefined);
         }
       });
@@ -328,13 +343,14 @@ function App(): React.JSX.Element {
 
   const changeSchedule = async (schedule: GuardianSchedule) => {
     ensureDataAvailable();
-    if (policyChangeLock.current) throw new Error('正在保存守护规则，请稍候。');
+    const appStr = strings().app;
+    if (policyChangeLock.current) throw new Error(appStr.savingRulesWait);
     policyChangeLock.current = true;
     try {
       const current = store.getSnapshot().data;
       const candidate = parseGuardianConfig({ ...current.config, schedule });
       if (current.mode === 'device') {
-        if (!policyReady || !policySync.current) throw new Error('原生守护规则尚未就绪，请刷新诊断后重试。');
+        if (!policyReady || !policySync.current) throw new Error(appStr.policyNotReady);
         if (schedule.monitoringMode === 'standard' &&
             current.config.schedule.monitoringMode !== 'standard') {
           const nextPermissions = await getGuardianNative().getPermissions();
@@ -345,13 +361,13 @@ function App(): React.JSX.Element {
         }
         await policySync.current.update(schedule);
       } else if (schedule.monitoringMode === 'standard') {
-        throw new Error('请先添加真实地点并进入设备模式，再启用正式守护。');
+        throw new Error(appStr.needDeviceModeForStandard);
       }
       if (!store.updateConfig((value) => ({ ...value, schedule })))
-        throw new Error(store.getSnapshot().error ?? '规则保存失败。');
+        throw new Error(store.getSnapshot().error ?? appStr.saveRulesFailed);
       await store.flush();
       if (store.getSnapshot().saveStatus !== 'durable')
-        throw new Error('规则尚未持久保存，请使用页面的保存错误提示重试。');
+        throw new Error(appStr.rulesNotDurable);
       // Native has committed the policy. Persist its matching UI value before
       // optional status reads, whose failure must not leave the old mode displayed.
       if (current.mode === 'device') {
@@ -401,13 +417,20 @@ function App(): React.JSX.Element {
     return () => clearInterval(timer);
   }, []);
 
+  const orderedEvents = useMemo(() => orderGuardianEvents(localEvents), [localEvents]);
+
   const snapshot = useMemo(
     () =>
-      buildGuardianSnapshot(localEvents, {
+      buildGuardianSnapshot(orderedEvents, {
         now,
         maxSafeAgeMinutes: config.schedule.noMotionThresholdMinutes,
       }),
-    [config.schedule.noMotionThresholdMinutes, localEvents, now],
+    [config.schedule.noMotionThresholdMinutes, orderedEvents, now],
+  );
+
+  const currentPlace = useMemo(
+    () => describeCurrentPlace(snapshot, config.geofences, currentLocation, now),
+    [snapshot, config.geofences, currentLocation, now],
   );
 
   const refreshDiagnostics = async () => {
@@ -440,8 +463,15 @@ function App(): React.JSX.Element {
     ]);
     ensureDataAvailable(epoch);
     if (setupFailed || results.some((result) => result === false))
-      throw new Error('部分诊断信息读取失败，请重试。');
+      throw new Error(strings().app.partialDiagnosticsError);
   };
+
+  const hasStorageError = Boolean(state.error) || state.saveStatus === 'error';
+  const hasNativeError = Boolean(nativeError) || Boolean(guardianControlState.nativeStatus?.lastError);
+  const nativeRiskActive = Boolean(
+    guardianControlState.nativeStatus?.riskHealth?.lowBatteryActive ||
+      guardianControlState.nativeStatus?.riskHealth?.locationReason,
+  );
 
   const deviceGuardianDescription = useMemo(
     () =>
@@ -454,6 +484,10 @@ function App(): React.JSX.Element {
         isWithinGuardianWindow(config.schedule, new Date(now)),
         `${config.schedule.startTime}–${config.schedule.expectedReturnTime}`,
         isGuardianPaused,
+        policyReady,
+        hasStorageError,
+        hasNativeError,
+        nativeRiskActive,
       ),
     [
       config.geofences.length,
@@ -462,14 +496,22 @@ function App(): React.JSX.Element {
       geofenceSyncStatus,
       guardianControlState,
       hasHomeGeofence,
+      hasNativeError,
+      hasStorageError,
       isGuardianPaused,
+      nativeRiskActive,
       now,
       permissions,
+      policyReady,
     ],
   );
 
   const deviceGuardianConfirmed =
     !isGuardianPaused &&
+    policyReady &&
+    !hasStorageError &&
+    !hasNativeError &&
+    !nativeRiskActive &&
     guardianControlState.phase === 'monitoring' &&
     permissions?.location === 'always' &&
     permissions.locationAccuracy === 'full' &&
@@ -497,7 +539,7 @@ function App(): React.JSX.Element {
           return;
         }
       }
-      setNativeError('定位权限尚未改变；如果系统没有再次弹窗，请打开系统设置。');
+      setNativeError(strings().app.locationPermissionUnchanged);
     } catch (error) {
       setNativeError(error instanceof Error ? error.message : String(error));
     }
@@ -518,7 +560,7 @@ function App(): React.JSX.Element {
         setPermissions(next);
         if (next.motion !== 'notDetermined') return;
       }
-      setNativeError('“运动与健身”权限尚未改变；如果系统没有弹窗，请打开系统设置。');
+      setNativeError(strings().app.motionPermissionUnchanged);
     } catch (error) {
       setNativeError(error instanceof Error ? error.message : String(error));
     }
@@ -529,9 +571,9 @@ function App(): React.JSX.Element {
     const epoch = dataEpoch.current;
     const current = store.getSnapshot();
     if (current.loadStatus !== 'ready' || current.data.mode !== 'device')
-      throw new Error('真实设备模式尚未就绪。');
+      throw new Error(strings().app.deviceModeNotReady);
     const sample = await requestFreshCurrentLocation();
-    if (epoch !== dataEpoch.current) throw new Error('位置请求已取消。');
+    if (epoch !== dataEpoch.current) throw new Error(strings().app.locationRequestCancelled);
     setCurrentLocation(sample);
     setCurrentLocationState('ready');
     return sample;
@@ -542,10 +584,13 @@ function App(): React.JSX.Element {
     sample: CurrentLocationSample,
   ) => {
     ensureDataAvailable();
+    const appStr = strings().app;
     const epoch = dataEpoch.current;
     const current = store.getSnapshot();
     if (current.loadStatus !== 'ready' || current.data.mode !== 'device')
-      throw new Error('真实设备模式尚未就绪。');
+      throw new Error(appStr.deviceModeNotReady);
+    if (!allowedPlaceRadii.has(place.radiusMeters))
+      throw new Error(appStr.allowedRadiusError);
     const nextGeofences = [
       ...current.data.config.geofences.filter((value) => value.id !== place.id),
       {
@@ -558,19 +603,19 @@ function App(): React.JSX.Element {
       },
     ];
     const updated = store.updateConfig((value) => ({ ...value, geofences: nextGeofences }));
-    if (!updated) throw new Error(store.getSnapshot().error ?? '保存地点失败。');
+    if (!updated) throw new Error(store.getSnapshot().error ?? appStr.savePlaceFailed);
     await store.flush();
     ensureDataAvailable(epoch);
     if (store.getSnapshot().saveStatus !== 'durable')
-      throw new Error('地点尚未可靠保存在本机，请重试保存。');
+      throw new Error(appStr.placeNotDurable);
     const sync = geofenceSync.current;
-    if (!sync) throw new Error('守护地点同步尚未就绪。');
+    if (!sync) throw new Error(appStr.geofenceSyncNotReady);
     sync.update(store.getSnapshot().data.config.geofences);
     try {
       await sync.flush();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`地点已保存，但同步失败：${message}`);
+      throw new Error(appStr.placeSavedSyncFailed(message));
     }
   };
 
@@ -578,7 +623,7 @@ function App(): React.JSX.Element {
     if (!canUseData()) return;
     const sync = geofenceSync.current;
     if (!sync) {
-      setNativeError('守护地点同步尚未就绪。');
+      setNativeError(strings().app.geofenceSyncNotReady);
       return;
     }
     try {
@@ -592,6 +637,7 @@ function App(): React.JSX.Element {
 
   const setGuardianEnabled = async (enabled: boolean, resumePaused = false): Promise<boolean> => {
     if (!isHydrated || guardianToggleLock.current || !canUseData()) return false;
+    const appStr = strings().app;
     if (mode === 'demo') {
       if (enabled && resumePaused) store.setPaused(false);
       store.setEnabled(enabled);
@@ -599,7 +645,7 @@ function App(): React.JSX.Element {
     }
     const control = guardianControl.current;
     if (!control) {
-      setNativeError('设备守护状态尚未就绪。');
+      setNativeError(appStr.deviceGuardianNotReady);
       return false;
     }
 
@@ -609,30 +655,29 @@ function App(): React.JSX.Element {
     try {
       const current = store.getSnapshot().data;
       if (enabled) {
-        if (current.config.schedule.monitoringMode === 'standard') {
-          const blocker = standardModeBlocker(current.config, await getGuardianNative().getPermissions(),
-            geofenceSyncStatus === 'synced');
-          if (blocker) throw new Error(blocker);
-        }
         if (current.config.geofences.length === 0) {
           setActiveTab('places');
-          throw new Error('请先添加至少一个守护地点。');
+          throw new Error(appStr.needAtLeastOnePlace);
         }
         const nextPermissions = await getGuardianNative().getPermissions();
         setPermissions(nextPermissions);
         if (nextPermissions.location !== 'always') {
           setActiveTab('me');
-          throw new Error('请在“我的”中把定位权限设为“始终允许”。');
+          throw new Error(appStr.needAlwaysInMe);
         }
         if (nextPermissions.locationAccuracy !== 'full') {
           setActiveTab('me');
-          throw new Error('请在系统设置中开启精确位置。');
+          throw new Error(appStr.needPreciseInSettings);
         }
         if (nextPermissions.backgroundRefresh !== 'available')
-          throw new Error('请在系统设置中开启后台 App 刷新。');
+          throw new Error(appStr.needBackgroundInSettings);
+        if (current.config.schedule.monitoringMode === 'standard') {
+          const blocker = standardModeBlocker(current.config, nextPermissions, true);
+          if (blocker) throw new Error(blocker);
+        }
         await store.flush();
         const sync = geofenceSync.current;
-        if (!sync) throw new Error('守护地点同步尚未就绪。');
+        if (!sync) throw new Error(appStr.geofenceSyncNotReady);
         sync.update(current.config.geofences);
         await sync.flush();
       }
@@ -651,6 +696,7 @@ function App(): React.JSX.Element {
 
   const pauseGuardian = async () => {
     if (!canUseData()) return;
+    const appStr = strings().app;
     if (mode === 'demo') {
       store.setPaused(true);
       store.setEnabled(false);
@@ -660,7 +706,7 @@ function App(): React.JSX.Element {
     if (guardianToggleLock.current) return;
     const control = guardianControl.current;
     if (!control) {
-      setNativeError('设备守护状态尚未就绪。');
+      setNativeError(appStr.deviceGuardianNotReady);
       return;
     }
     guardianToggleLock.current = true;
@@ -670,7 +716,7 @@ function App(): React.JSX.Element {
       store.setPaused(true);
       await store.flush();
       setNativeError(store.getSnapshot().saveStatus === 'durable'
-        ? '' : '守护已暂停；页面数据尚未可靠保存，请重试保存。');
+        ? '' : appStr.pausedSaveWarning);
     } catch (error) {
       setNativeError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -684,16 +730,19 @@ function App(): React.JSX.Element {
     await setGuardianEnabled(true, true);
   };
 
-  const confirmPauseGuardian = () =>
-    Alert.alert('暂停自动守护？', '暂停后，App 不会在后台记录地点变化，直到你再次恢复。', [
-      { text: '取消', style: 'cancel' },
-      { text: '确认暂停', style: 'destructive', onPress: () => void pauseGuardian() },
+  const confirmPauseGuardian = () => {
+    const appStr = strings().app;
+    return Alert.alert(appStr.confirmPauseTitle, appStr.confirmPauseBody, [
+      { text: appStr.cancel, style: 'cancel' },
+      { text: appStr.confirmPauseAction, style: 'destructive', onPress: () => void pauseGuardian() },
     ]);
+  };
 
   const clearLocalData = async () => {
     if (dataClearRequest.current) return;
+    const appStr = strings().app;
     if (guardianToggleLock.current || policyChangeLock.current)
-      throw new Error('正在更改守护状态或规则，请完成后再清除。');
+      throw new Error(appStr.clearBusyError);
     dataClearRequest.current = true;
     dataDeletionLock.current = true;
     dataEpoch.current += 1;
@@ -722,7 +771,7 @@ function App(): React.JSX.Element {
       setIsMySubviewOpen(false);
       setActiveTab('places');
       dataDeletionLock.current = false;
-      Alert.alert('本机数据已清除', '守护保持暂停，已恢复测试模式。重新添加地点和家人后，可在“我的”恢复守护。');
+      Alert.alert(appStr.clearedAlertTitle, appStr.clearedAlertBody);
     } finally {
       dataClearRequest.current = false;
       setClearingLocalData(false);
@@ -788,227 +837,289 @@ function App(): React.JSX.Element {
   const overviewToneStatus =
     !overviewGuardianReady || !isGuardianOn || isGuardianPaused
       ? 'unknown'
-      : snapshot.status === 'unknown' && !snapshot.clockUncertain
-        ? 'safe'
-        : snapshot.status;
+      : snapshot.status;
+  const hasExplicitInsets =
+    duoLayout.insets.top > 0 ||
+    duoLayout.insets.right > 0 ||
+    duoLayout.insets.bottom > 0 ||
+    duoLayout.insets.left > 0;
+  const isSideNav = duoLayout.navigationPlacement === 'side';
+  const renderTabItems = (sideRail: boolean) =>
+    tabs.map((tab) => (
+      <TouchableOpacity
+        accessibilityRole="tab"
+        accessibilityState={{ selected: activeTab === tab.key }}
+        activeOpacity={0.75}
+        disabled={dataBlocked || !deviceDataReady || (!isHydrated && tab.key !== 'status')}
+        key={tab.key}
+        onPress={() => {
+          if (tab.key !== 'me') setIsMySubviewOpen(false);
+          setActiveTab(tab.key);
+        }}
+        style={sideRail ? styles.sideRailButton : styles.tabButton}
+      >
+        <View style={[styles.tabDot, activeTab === tab.key && styles.tabDotActive]} />
+        <Text style={[styles.tabText, activeTab === tab.key && styles.tabTextActive]}>
+          {tab.label}
+        </Text>
+      </TouchableOpacity>
+    ));
 
-  return (
-    <SafeAreaView style={styles.safeArea}>
+  const shellContent = (
+    <>
       <StatusBar barStyle="dark-content" backgroundColor="#F7F4ED" />
-      <View style={styles.shell}>
-        <ScrollView
-          contentContainerStyle={styles.container}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {state.error && (
-            <Text accessibilityRole="alert" style={styles.errorBanner}>
-              {state.error}
-            </Text>
-          )}
-          {!!nativeError && (
-            <Text accessibilityRole="alert" style={styles.errorBanner}>
-              {nativeError}
-            </Text>
-          )}
-          {isHydrated && mode === 'device' && (
-            <Text style={styles.settingHelpText} accessibilityRole="text">
-              {config.schedule.monitoringMode === 'test'
-                ? '测试模式 · 测试告警仅保存在本机，不会自动通知家人。'
-                : criticalMessaging?.automaticSendingEnabled
-                  ? '正式模式 · 家人通知以实际授权和发送状态为准。'
-                  : '正式模式 · 当前版本尚不能自动通知家人。'}
-            </Text>
-          )}
-          {state.loadStatus === 'error' && !dataBlocked && (
-            <>
-              <TouchableOpacity onPress={() => void store.retry()} style={styles.secondaryOutlineButton}>
-                <Text style={styles.secondaryOutlineButtonText}>重试读取本机数据</Text>
-              </TouchableOpacity>
-              <DataManagementScreen onClear={clearLocalData} />
-            </>
-          )}
-
-          {dataBlocked && (
-            <DataManagementScreen deletionPending busy={clearingLocalData} onClear={clearLocalData} />
-          )}
-          {isHydrated && !dataBlocked && !deviceDataReady && (
-            <>
-              <Text style={styles.settingHelpText}>{nativeError
-                ? '本机数据状态尚未确认，暂未同步守护。可以重试，原有数据不会因此被清除。'
-                : '正在确认本机数据状态，确认后才会同步守护。'}</Text>
-              {!!nativeError && (
-                <>
-                  <TouchableOpacity onPress={() => void checkNativeData()} style={styles.secondaryOutlineButton}>
-                    <Text style={styles.secondaryOutlineButtonText}>重试确认本机数据状态</Text>
-                  </TouchableOpacity>
-                  <DataManagementScreen onClear={clearLocalData} />
-                </>
-              )}
-            </>
-          )}
-          {!dataBlocked && deviceDataReady && activeTab === 'status' && (
-            <OverviewScreen
-              criticalMessaging={criticalMessaging}
-              currentLocation={currentLocation}
-              currentLocationState={currentLocationState}
-              geofences={config.geofences}
-              guardianReady={overviewGuardianReady}
-              guardianStatus={
-                mode === 'demo' ? '当前是演示状态，不会发送真实通知。' : deviceGuardianDescription
-              }
-              isGuardianOn={isGuardianOn && !isGuardianPaused}
-              mode={mode}
-              snapshot={snapshot}
-              now={now}
-              tone={getStatusTone(overviewToneStatus)}
-            />
-          )}
-
-          {isHydrated && !dataBlocked && deviceDataReady && activeTab === 'places' && (
-            <PlacesScreen
-              geofences={config.geofences}
-              geofenceSyncStatus={geofenceSyncStatus}
-              isGuardianOn={isGuardianOn}
-              isGuardianPaused={isGuardianPaused}
-              mode={mode}
-              onActivateDeviceMode={() => store.activateDeviceMode()}
-              onAdjustRadius={(id, radiusMeters) => {
-                store.updateConfig((current) => ({
-                  ...current,
-                  geofences: current.geofences.map((fence) =>
-                    fence.id === id ? { ...fence, radiusMeters } : fence,
-                  ),
-                }));
-              }}
-              onGetCurrentLocation={getCurrentLocation}
-              onOpenSettings={() => setActiveTab('me')}
-              onRemoveGeofence={(id) => {
-                if (isGuardianOn && config.geofences.length === 1) {
-                  setNativeError('请先在“我的”暂停守护，再删除最后一个地点。');
-                  setActiveTab('me');
-                  return;
-                }
-                store.updateConfig((current) => ({
-                  ...current,
-                  geofences: current.geofences.filter((fence) => fence.id !== id),
-                }));
-              }}
-              onRetryGeofenceSync={retryGeofenceSync}
-              onSaveCurrentLocation={saveCurrentLocation}
-            />
-          )}
-
-          {isHydrated && !dataBlocked && deviceDataReady && activeTab === 'me' && (
-            <MyScreen
-              contacts={config.contacts}
-              criticalMessaging={criticalMessaging}
-              currentLocation={currentLocation}
-              currentLocationState={currentLocationState}
-              currentPlace={describeCurrentPlace(snapshot, config.geofences, currentLocation, now)}
-              geofenceCount={config.geofences.length}
-              geofenceSyncStatus={geofenceSyncStatus}
-              guardianStatus={guardianControlState.nativeStatus}
-              events={snapshot.events}
-              mode={mode}
-              now={now}
-              permissions={permissions}
-              schedule={config.schedule}
-              onAddContact={(contact) => {
-                store.updateConfig((current) => ({
-                  ...current,
-                  contacts: [
-                    ...current.contacts,
-                    { ...contact, priority: current.contacts.length + 1 },
-                  ],
-                }));
-              }}
-              onChangeSchedule={changeSchedule}
-              onClearLocalData={clearLocalData}
-              onRefreshDiagnostics={refreshDiagnostics}
-              onRefreshPermissions={async () => {
-                setNativeError('');
-                await refreshPermissions();
-              }}
-              onRemoveContact={(id) => {
-                store.updateConfig((current) => ({
-                  ...current,
-                  contacts: current.contacts
-                    .filter((contact) => contact.id !== id)
-                    .sort((a, b) => a.priority - b.priority)
-                    .map((contact, index) => ({ ...contact, priority: index + 1 })),
-                }));
-              }}
-              onRequestCriticalMessagingAuthorization={async () => {
-                setNativeError('');
-                await getGuardianNative().requestCriticalMessagingAuthorization();
-                await refreshCriticalMessaging();
-              }}
-              onRefreshCriticalMessagingAuthorization={async () => {
-                setNativeError('');
-                await getGuardianNative().refreshCriticalMessagingAuthorization();
-                await refreshCriticalMessaging();
-              }}
-              onRequestMotionPermission={requestMotionPermission}
-              onRequestPermissions={requestLocationPermissions}
-              onRetryGeofenceSync={retryGeofenceSync}
-              onSectionOpenChange={setIsMySubviewOpen}
-            />
-          )}
-        </ScrollView>
-
-        {isHydrated && !dataBlocked && deviceDataReady && activeTab === 'me' && !isMySubviewOpen && (isGuardianPaused || isGuardianOn) && (
-          <View style={styles.myGuardianFooter}>
-            <TouchableOpacity
-              accessibilityRole="button"
-              activeOpacity={0.65}
-              disabled={guardianBusy}
-              onPress={isGuardianPaused ? () => void resumeGuardian() : confirmPauseGuardian}
-              style={styles.myGuardianTextAction}
-            >
-              <Text
-                style={[
-                  styles.myGuardianText,
-                  isGuardianPaused && styles.myGuardianResumeText,
-                  guardianBusy && styles.myGuardianTextDisabled,
-                ]}
-              >
-                {guardianBusy
-                  ? isGuardianPaused
-                    ? '正在恢复…'
-                    : '正在暂停…'
-                  : isGuardianPaused
-                    ? '恢复自动守护'
-                    : '暂停自动守护'}
-              </Text>
-            </TouchableOpacity>
+      <View style={[styles.shell, isSideNav && styles.shellHorizontal]}>
+        {isSideNav && (
+          <View style={[styles.sideRail, { width: duoLayout.sideRailWidth }]}>
+            {renderTabItems(true)}
           </View>
         )}
-
-        <View style={styles.tabBar}>
-          {tabs.map((tab) => (
-            <TouchableOpacity
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === tab.key }}
-              activeOpacity={0.75}
-              disabled={dataBlocked || !deviceDataReady || (!isHydrated && tab.key !== 'status')}
-              key={tab.key}
-              onPress={() => {
-                if (tab.key !== 'me') setIsMySubviewOpen(false);
-                setActiveTab(tab.key);
-              }}
-              style={styles.tabButton}
-            >
-              <View style={[styles.tabDot, activeTab === tab.key && styles.tabDotActive]} />
-              <Text style={[styles.tabText, activeTab === tab.key && styles.tabTextActive]}>
-                {tab.label}
+        <View style={styles.mainColumn}>
+          <ScrollView
+            contentContainerStyle={[
+              styles.container,
+              { paddingHorizontal: duoLayout.contentPaddingHorizontal },
+              duoLayout.contentMaxWidth !== undefined && styles.containerCentered,
+              duoLayout.contentMaxWidth !== undefined && { maxWidth: duoLayout.contentMaxWidth },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {state.error && (
+              <Text accessibilityRole="alert" style={styles.errorBanner}>
+                {state.error}
               </Text>
-            </TouchableOpacity>
-          ))}
+            )}
+            {!!nativeError && (
+              <Text accessibilityRole="alert" style={styles.errorBanner}>
+                {nativeError}
+              </Text>
+            )}
+            {isHydrated && mode === 'device' && (
+              <Text style={styles.settingHelpText} accessibilityRole="text">
+                {config.schedule.monitoringMode === 'test'
+                  ? s.app.modeTestBanner
+                  : criticalMessaging?.automaticSendingEnabled
+                    ? s.app.modeStandardLiveBanner
+                    : s.app.modeStandardDryBanner}
+              </Text>
+            )}
+            {state.loadStatus === 'error' && !dataBlocked && (
+              <>
+                <TouchableOpacity onPress={() => void store.retry()} style={styles.secondaryOutlineButton}>
+                  <Text style={styles.secondaryOutlineButtonText}>{s.app.retryLoadButton}</Text>
+                </TouchableOpacity>
+                <DataManagementScreen onClear={clearLocalData} />
+              </>
+            )}
+
+            {dataBlocked && (
+              <DataManagementScreen deletionPending busy={clearingLocalData} onClear={clearLocalData} />
+            )}
+            {isHydrated && !dataBlocked && !deviceDataReady && (
+              <>
+                <Text style={styles.settingHelpText}>{nativeError
+                  ? s.app.nativeDataUnconfirmed
+                  : s.app.nativeDataChecking}</Text>
+                {!!nativeError && (
+                  <>
+                    <TouchableOpacity onPress={() => void checkNativeData()} style={styles.secondaryOutlineButton}>
+                      <Text style={styles.secondaryOutlineButtonText}>{s.app.retryNativeDataButton}</Text>
+                    </TouchableOpacity>
+                    <DataManagementScreen onClear={clearLocalData} />
+                  </>
+                )}
+              </>
+            )}
+            {!dataBlocked && deviceDataReady && activeTab === 'status' && (
+              <OverviewScreen
+                criticalMessaging={criticalMessaging}
+                currentLocation={currentLocation}
+                currentLocationState={currentLocationState}
+                geofences={config.geofences}
+                guardianReady={overviewGuardianReady}
+                guardianStatus={
+                  mode === 'demo' ? s.app.demoGuardianStatus : deviceGuardianDescription
+                }
+                isGuardianOn={isGuardianOn && !isGuardianPaused}
+                layout={duoLayout}
+                mode={mode}
+                snapshot={snapshot}
+                now={now}
+                tone={getStatusTone(overviewToneStatus)}
+              />
+            )}
+
+            {isHydrated && !dataBlocked && deviceDataReady && activeTab === 'places' && (
+              <PlacesScreen
+                geofences={config.geofences}
+                geofenceSyncStatus={geofenceSyncStatus}
+                guardianReady={overviewGuardianReady}
+                isGuardianOn={isGuardianOn}
+                isGuardianPaused={isGuardianPaused}
+                layout={duoLayout}
+                mode={mode}
+                onActivateDeviceMode={() => store.activateDeviceMode()}
+                onAdjustRadius={(id, radiusMeters) => {
+                  if (!allowedPlaceRadii.has(radiusMeters)) {
+                    setNativeError(s.app.allowedRadiusError);
+                    return;
+                  }
+                  store.updateConfig((current) => ({
+                    ...current,
+                    geofences: current.geofences.map((fence) =>
+                      fence.id === id ? { ...fence, radiusMeters } : fence,
+                    ),
+                  }));
+                }}
+                onGetCurrentLocation={getCurrentLocation}
+                onOpenSettings={() => setActiveTab('me')}
+                onRemoveGeofence={(id) => {
+                  const remaining = config.geofences.filter((fence) => fence.id !== id);
+                  if (
+                    config.schedule.monitoringMode === 'standard' &&
+                    !remaining.some((fence) => fence.kind === 'home')
+                  ) {
+                    setNativeError(s.app.cannotRemoveLastHomeInStandard);
+                    return;
+                  }
+                  if (isGuardianOn && config.geofences.length === 1) {
+                    setNativeError(s.app.pauseBeforeRemovingLastPlace);
+                    setActiveTab('me');
+                    return;
+                  }
+                  store.updateConfig((current) => ({
+                    ...current,
+                    geofences: current.geofences.filter((fence) => fence.id !== id),
+                  }));
+                }}
+                onRetryGeofenceSync={retryGeofenceSync}
+                onSaveCurrentLocation={saveCurrentLocation}
+              />
+            )}
+
+            {isHydrated && !dataBlocked && deviceDataReady && activeTab === 'me' && (
+              <MyScreen
+                contacts={config.contacts}
+                criticalMessaging={criticalMessaging}
+                currentLocation={currentLocation}
+                currentLocationState={currentLocationState}
+                currentPlace={currentPlace}
+                geofenceCount={config.geofences.length}
+                geofenceSyncStatus={geofenceSyncStatus}
+                guardianStatus={guardianControlState.nativeStatus}
+                events={orderedEvents}
+                layout={duoLayout}
+                mode={mode}
+                now={now}
+                permissions={permissions}
+                schedule={config.schedule}
+                onAddContact={(contact) => {
+                  store.updateConfig((current) => ({
+                    ...current,
+                    contacts: [
+                      ...current.contacts,
+                      { ...contact, priority: current.contacts.length + 1 },
+                    ],
+                  }));
+                }}
+                onChangeSchedule={changeSchedule}
+                onClearLocalData={clearLocalData}
+                onRefreshDiagnostics={refreshDiagnostics}
+                onRefreshPermissions={async () => {
+                  setNativeError('');
+                  await refreshPermissions();
+                }}
+                onRemoveContact={(id) => {
+                  const remaining = config.contacts.filter((contact) => contact.id !== id);
+                  if (config.schedule.monitoringMode === 'standard' && remaining.length === 0) {
+                    setNativeError(s.app.cannotRemoveLastContactInStandard);
+                    return;
+                  }
+                  store.updateConfig((current) => ({
+                    ...current,
+                    contacts: current.contacts
+                      .filter((contact) => contact.id !== id)
+                      .sort((a, b) => a.priority - b.priority)
+                      .map((contact, index) => ({ ...contact, priority: index + 1 })),
+                  }));
+                }}
+                onRequestCriticalMessagingAuthorization={async () => {
+                  setNativeError('');
+                  await getGuardianNative().requestCriticalMessagingAuthorization();
+                  await refreshCriticalMessaging();
+                }}
+                onRefreshCriticalMessagingAuthorization={async () => {
+                  setNativeError('');
+                  await getGuardianNative().refreshCriticalMessagingAuthorization();
+                  await refreshCriticalMessaging();
+                }}
+                onRequestMotionPermission={requestMotionPermission}
+                onRequestPermissions={requestLocationPermissions}
+                onRetryGeofenceSync={retryGeofenceSync}
+                onSectionOpenChange={setIsMySubviewOpen}
+              />
+            )}
+          </ScrollView>
+
+          {isHydrated &&
+            !dataBlocked &&
+            deviceDataReady &&
+            activeTab === 'me' &&
+            (!isMySubviewOpen || duoLayout.useMasterDetail) &&
+            (isGuardianPaused || isGuardianOn) && (
+              <View style={styles.myGuardianFooter}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  activeOpacity={0.65}
+                  disabled={guardianBusy}
+                  onPress={isGuardianPaused ? () => void resumeGuardian() : confirmPauseGuardian}
+                  style={styles.myGuardianTextAction}
+                >
+                  <Text
+                    style={[
+                      styles.myGuardianText,
+                      isGuardianPaused && styles.myGuardianResumeText,
+                      guardianBusy && styles.myGuardianTextDisabled,
+                    ]}
+                  >
+                    {guardianBusy
+                      ? isGuardianPaused
+                        ? s.app.resumingButton
+                        : s.app.pausingButton
+                      : isGuardianPaused
+                        ? s.app.resumeButton
+                        : s.app.pauseButton}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+          {!isSideNav && <View style={styles.tabBar}>{renderTabItems(false)}</View>}
         </View>
       </View>
-    </SafeAreaView>
+    </>
   );
+
+  if (hasExplicitInsets) {
+    return (
+      <View
+        style={[
+          styles.safeArea,
+          {
+            paddingTop: duoLayout.insets.top,
+            paddingRight: duoLayout.insets.right,
+            paddingBottom: duoLayout.insets.bottom,
+            paddingLeft: duoLayout.insets.left,
+          },
+        ]}
+      >
+        {shellContent}
+      </View>
+    );
+  }
+
+  return <SafeAreaView style={styles.safeArea}>{shellContent}</SafeAreaView>;
 }
 
 export default App;

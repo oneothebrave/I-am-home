@@ -1,8 +1,10 @@
+import { strings } from '../i18n';
 import type { GeoPoint, GuardianGeofence, GuardianStatusSnapshot } from './types';
 import type { CurrentLocationSample } from './validation';
 
 export const PLACE_SAMPLE_MAX_AGE_MS = 120_000;
 export const PLACE_TRANSITION_CONFIRM_MS = 15_000;
+const PLACE_BASELINE_MAX_AGE_MS = 300_000;
 export type PlacePresence = {
   state: 'inside' | 'nearby' | 'outside' | 'unknown';
   label: string;
@@ -13,8 +15,8 @@ type Observation = { at: number; point?: GeoPoint; fence?: GuardianGeofence };
 const boundaryTypes = new Set([
   'RETURN_HOME', 'LEAVE_HOME', 'ENTER_WORK_AREA', 'EXIT_WORK_AREA', 'ENTER_WAYPOINT', 'EXIT_WAYPOINT',
 ]);
-const unknown = (reason = '等待新的可信位置'): PlacePresence =>
-  ({ state: 'unknown', label: '暂时无法确认', radius: reason });
+const unknown = (reason = strings().placePresence.waitingTrustedFix): PlacePresence =>
+  ({ state: 'unknown', label: strings().riskEngine.unableToConfirm, radius: reason });
 const candidateKey = (candidate: Candidate) => candidate.state + ':' + (candidate.fence?.id ?? '');
 
 export function distanceMeters(from: GeoPoint, to: GeoPoint) {
@@ -49,14 +51,15 @@ function classify(point: GeoPoint, fences: GuardianGeofence[], previous?: Candid
 }
 
 function describe(candidate: Candidate): PlacePresence {
+  const s = strings().placePresence;
   if (candidate.state === 'outside')
-    return { state: 'outside', label: '守护地点外', radius: '未进入已设置地点' };
+    return { state: 'outside', label: s.outsideLabel, radius: s.outsideRadius };
   const fence = candidate.fence!;
   return {
     state: candidate.state,
     // A 150 m geofence cannot prove that someone is indoors.
-    label: candidate.state === 'inside' ? fence.kind === 'home' ? '家的范围内' : fence.name : fence.name + '附近',
-    radius: candidate.state === 'inside' ? '周围 ' + fence.radiusMeters + ' 米' : '边界或位置变化待确认',
+    label: candidate.state === 'inside' ? fence.kind === 'home' ? s.withinHomeArea : fence.name : s.nearPlace(fence.name),
+    radius: candidate.state === 'inside' ? s.withinRadius(fence.radiusMeters) : s.boundaryPending,
   };
 }
 
@@ -67,7 +70,7 @@ export function resolvePlacePresence(
   currentLocation?: CurrentLocationSample,
   now = Date.now(),
 ): PlacePresence {
-  if (!fences.length) return unknown('尚未设置守护地点');
+  if (!fences.length) return unknown(strings().placePresence.noMonitoredPlaces);
   const observations: Observation[] = [];
   for (const event of snapshot.events) {
     const at = Date.parse(event.timestamp);
@@ -84,7 +87,23 @@ export function resolvePlacePresence(
     Number.isFinite(at) && at <= now + 5_000 && now - at <= PLACE_SAMPLE_MAX_AGE_MS)
     .sort((a, b) => a.at - b.at || Number(Boolean(a.point)) - Number(Boolean(b.point)));
   if (!recent.length) return unknown();
+  // Seed the prior stable anchor from a recently expired valid GPS fix so a single
+  // jump sample cannot bypass the 15-second two-sample confirmation as the window slides.
   let stable: Candidate | undefined;
+  const baseline = observations
+    .filter(
+      ({ at, point }) =>
+        Number.isFinite(at) &&
+        now - at > PLACE_SAMPLE_MAX_AGE_MS &&
+        now - at <= PLACE_BASELINE_MAX_AGE_MS &&
+        point !== undefined &&
+        validPoint(point),
+    )
+    .sort((a, b) => a.at - b.at);
+  for (const prior of baseline) {
+    const classified = classify(prior.point!, fences, stable);
+    if (classified.state !== 'nearby') stable = classified;
+  }
   let pending: { key: string; since: number } | undefined;
   let result = unknown();
   let lastPointAt = -Infinity;
@@ -97,7 +116,7 @@ export function resolvePlacePresence(
     if (!observation.point || !validPoint(observation.point)) {
       stable = undefined;
       pending = undefined;
-      result = unknown('定位精度不足，等待重新确认');
+      result = unknown(strings().placePresence.inaccurateWaiting);
       continue;
     }
     if (observation.at <= lastPointAt) continue;

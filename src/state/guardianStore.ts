@@ -1,5 +1,6 @@
 import type { GuardianConfig, GuardianEventDraft } from '../domain/types';
 import { parseGuardianConfig, parseGuardianEvent } from '../domain/validation';
+import { strings } from '../i18n';
 import { createId } from '../utils/id';
 import type { GuardianRepository } from '../storage/guardianRepository';
 import { createInitialStoredState, type GuardianStoredState } from '../storage/guardianSchema';
@@ -30,7 +31,7 @@ export function createGuardianStore(repository: GuardianRepository, clock = Date
   let retryRequested = false;
   let clearing = false;
   const message = (error: unknown) =>
-    error instanceof Error ? error.message : '操作失败，请重试。';
+    error instanceof Error ? error.message : strings().storage.actionFailed;
   const publish = (patch: Partial<GuardianViewState>) => {
     view = { ...view, ...patch };
     for (const listener of listeners) listener();
@@ -193,7 +194,7 @@ export function createGuardianStore(repository: GuardianRepository, clock = Date
       } });
     },
     async clearLocalData(clearNative: () => Promise<void>, prepareNative = async () => {}) {
-      if (clearing) throw new Error('正在清除本机数据，请稍候。');
+      if (clearing) throw new Error(strings().storage.clearingInProgress);
       clearing = true;
       try {
         if (loading) await loading;
@@ -211,11 +212,11 @@ export function createGuardianStore(repository: GuardianRepository, clock = Date
         await prepareNative();
         await repository.saveState(journal);
         if (repository.getStatus().durability !== 'durable')
-          throw new Error('清除进度尚未可靠保存，旧数据可能仍在本机，请重试。');
+          throw new Error(strings().storage.journalNotDurable);
         await clearNative();
         await repository.saveState(empty);
         if (repository.getStatus().durability !== 'durable')
-          throw new Error('清除结果尚未可靠保存，请重试完成清除。');
+          throw new Error(strings().storage.resultNotDurable);
         publish({ data: empty, saveStatus: 'durable', savedAt: empty.updatedAt, error: undefined });
       } catch (error) {
         publish({ saveStatus: 'error', error: message(error) });

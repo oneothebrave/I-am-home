@@ -115,11 +115,15 @@ enum GuardianStorageProtection {
         try target.setResourceValues(values)
         // Fresh URL avoids resource-value caching. Treat a failed/ignored setting as failure.
         let check = URL(fileURLWithPath: url.path)
+        #if !targetEnvironment(simulator)
+        // iOS Simulator stores files on the macOS host filesystem, which does not persist
+        // iOS Data Protection classes; read-back verification is enforced on physical iOS devices.
         let attributes = try manager.attributesOfItem(atPath: check.path)
         let actualProtection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue ??
             (attributes[.protectionKey] as? String)
-        guard actualProtection == protection.rawValue,
-              try check.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true
+        guard actualProtection == protection.rawValue else { throw ProtectionError.notApplied }
+        #endif
+        guard try check.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true
         else { throw ProtectionError.notApplied }
     }
 

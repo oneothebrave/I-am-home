@@ -19,23 +19,43 @@ private enum GuardianActivityEvidence {
 
     var title: String {
         switch self {
-        case .coreMotion(let kind): return "检测到\(kind)活动"
-        case .pedometer: return "检测到连续步数"
-        case .location: return "检测到可信位置移动"
-        case .visit: return "检测到地点停留变化"
+        case .coreMotion(let kind):
+            return GuardianL10n.format(en: "Detected %@ activity", zh: "检测到%@活动", kind)
+        case .pedometer:
+            return GuardianL10n.text(en: "Continuous steps detected", zh: "检测到连续步数")
+        case .location:
+            return GuardianL10n.text(en: "Trusted location movement detected", zh: "检测到可信位置移动")
+        case .visit:
+            return GuardianL10n.text(en: "Place stay change detected", zh: "检测到地点停留变化")
         }
     }
 
     var detail: String {
         switch self {
         case .coreMotion(let kind):
-            return "运动与健身识别到\(kind)，已重新计算停留时间。"
+            return GuardianL10n.format(
+                en: "Motion & Fitness detected %@; inactivity timer reset.",
+                zh: "运动与健身识别到%@，已重新计算停留时间。",
+                kind
+            )
         case .pedometer(let steps):
-            return "计步器累计新增 \(steps) 步，已重新计算停留时间。"
+            return GuardianL10n.format(
+                en: "Pedometer recorded %d new steps; inactivity timer reset.",
+                zh: "计步器累计新增 %d 步，已重新计算停留时间。",
+                steps
+            )
         case .location(let distance, let required):
-            return "定位确认移动约 \(Int(distance.rounded())) 米，超过当前精度所需的 \(Int(required.rounded())) 米。"
+            return GuardianL10n.format(
+                en: "Confirmed movement of ~%d m (exceeds %d m accuracy threshold).",
+                zh: "定位确认移动约 %d 米，超过当前精度所需的 %d 米。",
+                Int(distance.rounded()),
+                Int(required.rounded())
+            )
         case .visit:
-            return "系统记录到一次地点离开，已重新计算停留时间。"
+            return GuardianL10n.text(
+                en: "System recorded a place departure; inactivity timer reset.",
+                zh: "系统记录到一次地点离开，已重新计算停留时间。"
+            )
         }
     }
 }
@@ -185,6 +205,9 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
 
     func setGeofences(_ geofences: [GuardianGeofence]) throws {
         try validateSupported(geofences)
+        if store.monitoringPolicy.mode == .standard && !geofences.contains(where: { $0.kind == "home" }) {
+            throw GuardianCoreError.standardModeRequirementsNotMet("正式模式下不能移除唯一的“家”地点，请先切回测试模式。")
+        }
         try store.configure(enabled: store.enabled, geofences: geofences)
         geofencesById = Dictionary(uniqueKeysWithValues: geofences.map { ($0.id, $0) })
         if store.enabled { restore() }
@@ -218,12 +241,31 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
 
     private func validateStandardMode(geofences: [GuardianGeofence],
                                       contacts: [GuardianNotificationContact]) throws {
-        guard geofences.contains(where: { $0.kind == "home" }), !contacts.isEmpty,
-              CLLocationManager.locationServicesEnabled(), authorization == .authorizedAlways,
-              accuracyAuthorization == .fullAccuracy,
-              UIApplication.shared.backgroundRefreshStatus == .available,
-              hasBackgroundMode
-        else { throw GuardianCoreError.invalidConfiguration }
+        guard geofences.contains(where: { $0.kind == "home" }) else {
+            throw GuardianCoreError.standardModeRequirementsNotMet(
+                GuardianL10n.text(en: "Please add a real Home place first.", zh: "请先添加真实的“家”地点。")
+            )
+        }
+        guard !contacts.isEmpty else {
+            throw GuardianCoreError.standardModeRequirementsNotMet(
+                GuardianL10n.text(en: "Please add at least one family contact first.", zh: "请先添加至少一位家人联系方式。")
+            )
+        }
+        guard CLLocationManager.locationServicesEnabled(), authorization == .authorizedAlways else {
+            throw GuardianCoreError.standardModeRequirementsNotMet(
+                GuardianL10n.text(en: "Please set Location permission to Always Allow first.", zh: "请先把定位权限设为“始终允许”。")
+            )
+        }
+        guard accuracyAuthorization == .fullAccuracy else {
+            throw GuardianCoreError.standardModeRequirementsNotMet(
+                GuardianL10n.text(en: "Please enable Precise Location first.", zh: "请先开启精确位置。")
+            )
+        }
+        guard UIApplication.shared.backgroundRefreshStatus == .available, hasBackgroundMode else {
+            throw GuardianCoreError.standardModeRequirementsNotMet(
+                GuardianL10n.text(en: "Please enable Background App Refresh first.", zh: "请先开启后台 App 刷新。")
+            )
+        }
     }
 
     func setMonitoringPolicy(_ policy: GuardianMonitoringPolicy,
@@ -231,9 +273,17 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
         try policy.validate()
         if policy.mode == .standard && store.monitoringPolicy.mode != .standard {
             try validateStandardMode(geofences: store.geofences, contacts: store.notificationContacts)
-            let registered = manager.monitoredRegions.compactMap { $0 as? CLCircularRegion }
-            guard store.geofences.allSatisfy({ fence in registered.contains(where: fence.matches) })
-            else { throw GuardianCoreError.invalidConfiguration }
+            if store.enabled {
+                let registered = manager.monitoredRegions.compactMap { $0 as? CLCircularRegion }
+                guard store.geofences.allSatisfy({ fence in registered.contains(where: fence.matches) }) else {
+                    throw GuardianCoreError.standardModeRequirementsNotMet(
+                        GuardianL10n.text(
+                            en: "Monitored places have not finished syncing with system geofences. Please try again.",
+                            zh: "守护地点尚未完成系统围栏注册，请稍后重试。"
+                        )
+                    )
+                }
+            }
         }
         let changed = policy != store.monitoringPolicy || activeWindow != store.activeWindow
         try store.setMonitoringPolicy(policy, activeWindow: activeWindow)
@@ -250,6 +300,14 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
     }
 
     func setNotificationContacts(_ contacts: [GuardianNotificationContact]) throws {
+        if store.monitoringPolicy.mode == .standard && contacts.isEmpty {
+            throw GuardianCoreError.standardModeRequirementsNotMet(
+                GuardianL10n.text(
+                    en: "Live Mode requires at least one family contact. Switch back to Test Mode first.",
+                    zh: "正式模式下至少需要保留一位家人，请先切回测试模式。"
+                )
+            )
+        }
         try store.setNotificationContacts(contacts)
     }
 
@@ -451,7 +509,7 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
             finishMotionHistory(success: true)
             return
         }
-        let start = [store.inactivity.awaySince, store.inactivity.lastMovementAt]
+        let start = [store.inactivity.awaySince, store.inactivity.lastMovementAt, store.activeInactivityIncidentAt]
             .compactMap { $0 }
             .max()
             .map { max($0, now.addingTimeInterval(-7 * 24 * 60 * 60)) } ?? now
@@ -478,8 +536,13 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
     private func handleMotionActivity(_ activity: CMMotionActivity) {
         guard activity.confidence != .low,
               activity.walking || activity.running || activity.cycling || activity.automotive else { return }
-        let kind = activity.walking ? "步行" : activity.running ? "跑步" :
-            activity.cycling ? "骑行" : "乘车"
+        let kind = activity.walking
+            ? GuardianL10n.text(en: "walking", zh: "步行")
+            : activity.running
+                ? GuardianL10n.text(en: "running", zh: "跑步")
+                : activity.cycling
+                    ? GuardianL10n.text(en: "cycling", zh: "骑行")
+                    : GuardianL10n.text(en: "driving", zh: "乘车")
         observeMovement(at: activity.startDate, evidence: .coreMotion(kind))
     }
 
@@ -499,7 +562,18 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
             var state = store.inactivity
             state.suspendAwayTracking()
             if state != store.inactivity { _ = persist(state) }
-            stopAwayTracking()
+            if state.homePresence == .away && store.hasUnresolvedInactivityIncident {
+                inactivityTimer?.invalidate()
+                inactivityTimer = nil
+                if isReceivingStandardLocations {
+                    manager.stopUpdatingLocation()
+                    isReceivingStandardLocations = false
+                }
+                manager.pausesLocationUpdatesAutomatically = true
+                startMotionUpdates()
+            } else {
+                stopAwayTracking()
+            }
             scheduleBackgroundCheck(after: date)
             return
         }
@@ -616,21 +690,43 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
         UIApplication.shared.endBackgroundTask(identifier)
     }
 
-    private func updateHomePresence(outsideHome: Bool, at date: Date, trustedLocationAt: Date? = nil) {
+    private func updateHomePresence(
+        outsideHome: Bool,
+        at date: Date,
+        trustedLocation: CLLocation? = nil,
+        emitReturnEvent: Bool = true
+    ) {
         guard reconcileClock(at: Date()) else { return }
         guard !homeGeofences.isEmpty else { return }
-        guard store.inactivity.lastTrustedLocationAt.map({ date >= $0 }) ?? true else { return }
+        if let trustedLocation {
+            guard store.inactivity.lastTrustedLocationAt.map({ trustedLocation.timestamp >= $0 }) ?? true
+            else { return }
+        }
         var state = store.inactivity
         let returnedHome = !outsideHome && state.homePresence == .away
-        state.observeTrustedLocation(outsideHome: outsideHome, at: date)
+        if let trustedLocation {
+            state.observeTrustedLocation(outsideHome: outsideHome, at: trustedLocation.timestamp)
+        } else {
+            state.observeRegionPresence(outsideHome: outsideHome, at: date)
+        }
         guard persist(state) else { return }
-        if returnedHome {
-            let event = GuardianEvent(type: .returnHome, title: "回到家中", description: "定位已确认回到家的守护范围。",
-                timestamp: date, source: "location", location: previousLocation,
-                locationLabel: "家中", isTest: store.monitoringPolicy.mode == .test)
+        if returnedHome && emitReturnEvent {
+            let isTrustedGPS = trustedLocation != nil
+            let event = GuardianEvent(
+                type: .returnHome,
+                title: GuardianL10n.text(en: "Returned to Home Area", zh: "回到家的范围"),
+                description: isTrustedGPS
+                    ? GuardianL10n.text(en: "Location confirmed return within the Home area.", zh: "定位已确认回到家的守护范围。")
+                    : GuardianL10n.text(en: "Geofence reported entry into the Home area.", zh: "围栏提示已进入家的守护范围。"),
+                timestamp: trustedLocation?.timestamp ?? date,
+                source: isTrustedGPS ? "location" : "geofence",
+                location: trustedLocation,
+                locationLabel: GuardianL10n.text(en: "Within Home area", zh: "家的范围内"),
+                isTest: store.monitoringPolicy.mode == .test
+            )
             onEvent?(event)
         }
-        synchronizeActiveWindow(at: Date(), trustedLocationAt: trustedLocationAt)
+        synchronizeActiveWindow(at: Date(), trustedLocationAt: trustedLocation?.timestamp)
         scheduleBackgroundCheck(after: Date())
     }
 
@@ -640,9 +736,11 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
         evidence: GuardianActivityEvidence,
         location: CLLocation? = nil
     ) -> Bool {
-        guard date <= Date().addingTimeInterval(5), reconcileClock(at: Date()) else { return false }
-        guard isWithinActiveWindow(at: Date()) else {
-            synchronizeActiveWindow(at: Date())
+        let now = Date()
+        guard date <= now.addingTimeInterval(5), reconcileClock(at: now) else { return false }
+        let withinWindow = isWithinActiveWindow(at: now)
+        guard withinWindow || store.hasUnresolvedInactivityIncident else {
+            synchronizeActiveWindow(at: now)
             return false
         }
         var state = store.inactivity
@@ -655,24 +753,27 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
             do { try store.setMovementAnchor(GuardianMovementAnchor(previousLocation)) }
             catch { onError?(error) }
         }
-        let shouldRecord = resolvedAlert || (!isRestoringMotionHistory &&
+        let shouldRecord = resolvedAlert || (withinWindow && !isRestoringMotionHistory &&
             (lastActivityRecordAt.map { date.timeIntervalSince($0) >= 5 * 60 } ?? true))
         if shouldRecord {
             let event = GuardianEvent(
                 type: .motionDetected,
-                title: resolvedAlert ? "重新检测到活动" : evidence.title,
+                title: resolvedAlert
+                    ? GuardianL10n.text(en: "Activity Detected Again", zh: "重新检测到活动")
+                    : evidence.title,
                 description: evidence.detail,
                 timestamp: date,
                 source: evidence.source,
                 location: location,
                 batteryLevel: UIDevice.current.batteryLevel,
-                locationLabel: "家外",
+                locationLabel: GuardianL10n.text(en: "Away from home", zh: "家外"),
                 isTest: store.monitoringPolicy.mode == .test
             )
             guard persist(state, with: event) else { return false }
             lastActivityRecordAt = date
             onEvent?(event)
-            scheduleBackgroundCheck(after: Date())
+            if !withinWindow && resolvedAlert { synchronizeActiveWindow(at: Date()) }
+            else { scheduleBackgroundCheck(after: Date()) }
             return resolvedAlert
         }
         guard persist(state) else { return false }
@@ -693,11 +794,16 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
         guard state.evaluate(at: date, thresholdMinutes: store.noMotionThresholdMinutes) else { return }
         let minutes = store.noMotionThresholdMinutes
         let riskLocation = recentTrustedLocation(at: date)
-        let riskPlace = riskLocation.flatMap { guardianPlaceName(for: $0) } ?? "守护地点外"
+        let riskPlace = riskLocation.flatMap { guardianPlaceName(for: $0) }
+            ?? GuardianL10n.text(en: "Outside monitored places", zh: "守护地点外")
         let event = GuardianEvent(
             type: .noMotionForLongTime,
-            title: "在家外长时间没有明显移动",
-            description: "手机在家以外已连续约\(minutes)分钟没有检测到明显活动，建议家人尽快联系确认。",
+            title: GuardianL10n.text(en: "Prolonged Inactivity Away From Home", zh: "在家外长时间没有明显移动"),
+            description: GuardianL10n.format(
+                en: "No significant movement detected away from home for about %d minutes. Family should check in soon.",
+                zh: "手机在家以外已连续约%d分钟没有检测到明显活动，建议家人尽快联系确认。",
+                minutes
+            ),
             timestamp: date,
             source: "motion",
             location: riskLocation,
@@ -830,15 +936,15 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
         if let location = previousLocation, GuardianLocationPolicy.accepts(location),
            let outside = homePosition(for: location) {
             updateHomePresence(outsideHome: outside, at: location.timestamp,
-                               trustedLocationAt: location.timestamp)
+                               trustedLocation: location)
             return
         }
         let homeIds = Set(homeGeofences.map(\.id))
         guard !homeIds.isEmpty else { return }
         if homeIds.contains(where: { homeRegionStates[$0] == .inside }) {
-            updateHomePresence(outsideHome: false, at: date)
+            updateHomePresence(outsideHome: false, at: date, trustedLocation: nil)
         } else if homeIds.allSatisfy({ homeRegionStates[$0] == .outside }) {
-            updateHomePresence(outsideHome: true, at: date)
+            updateHomePresence(outsideHome: true, at: date, trustedLocation: nil)
         }
     }
 
@@ -900,10 +1006,10 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
         guard isMonitoring, let fence = geofencesById[region.identifier] else { return }
         if fence.kind == "home" {
             homeRegionStates[fence.id] = .inside
-            updateHomePresence(outsideHome: false, at: Date())
+            updateHomePresence(outsideHome: false, at: Date(), trustedLocation: nil, emitReturnEvent: false)
         }
         let type: GuardianEventType = fence.kind == "home" ? .returnHome : fence.kind == "work" ? .enterWorkArea : .enterWaypoint
-        emit(type, fence: fence, title: "进入\(fence.name)")
+        emit(type, fence: fence, title: GuardianL10n.format(en: "Entered %@", zh: "进入%@", fence.name))
     }
 
     func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
@@ -913,7 +1019,7 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
             reconcileRegionStates(at: Date())
         }
         let type: GuardianEventType = fence.kind == "home" ? .leaveHome : fence.kind == "work" ? .exitWorkArea : .exitWaypoint
-        emit(type, fence: fence, title: "离开\(fence.name)")
+        emit(type, fence: fence, title: GuardianL10n.format(en: "Left %@", zh: "离开%@", fence.name))
     }
 
     func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
@@ -961,7 +1067,7 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
                 previousLocation = location
                 if let outsideHome = homePosition(for: location) {
                     updateHomePresence(outsideHome: outsideHome, at: location.timestamp,
-                                       trustedLocationAt: location.timestamp)
+                                       trustedLocation: location)
                 }
                 // Apply the fix and home/away result together before judging either risk.
                 // Geofence callbacks never renew the trusted GPS timestamp.
@@ -978,8 +1084,11 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
                 }
                 let event = GuardianEvent(
                     type: .locationUpdated,
-                    title: "更新当前位置",
-                    description: "收到有效位置，地点判断已更新。",
+                    title: GuardianL10n.text(en: "Location Updated", zh: "更新当前位置"),
+                    description: GuardianL10n.text(
+                        en: "Received a valid location fix and updated place status.",
+                        zh: "收到有效位置，地点判断已更新。"
+                    ),
                     timestamp: location.timestamp,
                     source: "location",
                     location: location,
@@ -1005,9 +1114,17 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
 
     private func emit(_ type: GuardianEventType, fence: GuardianGeofence, title: String) {
         // A boundary event identifies a region, not an exact GPS fix at its center.
-        onEvent?(GuardianEvent(type: type, title: title, description: "\(title)的守护范围。", timestamp: Date(), source: "geofence",
-            batteryLevel: UIDevice.current.batteryLevel, geofenceId: fence.id, locationLabel: "\(fence.name)附近",
-            isTest: store.monitoringPolicy.mode == .test))
+        onEvent?(GuardianEvent(
+            type: type,
+            title: title,
+            description: GuardianL10n.format(en: "Monitored boundary event: %@.", zh: "%@的守护范围。", title),
+            timestamp: Date(),
+            source: "geofence",
+            batteryLevel: UIDevice.current.batteryLevel,
+            geofenceId: fence.id,
+            locationLabel: GuardianL10n.format(en: "Near %@", zh: "%@附近", fence.name),
+            isTest: store.monitoringPolicy.mode == .test
+        ))
         evaluateRisks(at: Date())
     }
 

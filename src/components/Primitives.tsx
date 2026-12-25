@@ -53,14 +53,14 @@ export function StepperSetting({
           activeOpacity={0.8}
           disabled={disabled || value <= min}
           onPress={() => onChange(clamp(value - step, min, max))}
-          style={styles.iconButton}>
+          style={[styles.iconButton, (disabled || value <= min) && styles.iconButtonDisabled]}>
           <Text style={styles.iconButtonText}>-</Text>
         </TouchableOpacity>
         <TouchableOpacity
           activeOpacity={0.8}
           disabled={disabled || value >= max}
           onPress={() => onChange(clamp(value + step, min, max))}
-          style={styles.iconButton}>
+          style={[styles.iconButton, (disabled || value >= max) && styles.iconButtonDisabled]}>
           <Text style={styles.iconButtonText}>+</Text>
         </TouchableOpacity>
       </View>

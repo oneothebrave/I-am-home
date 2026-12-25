@@ -1,5 +1,6 @@
 import { createDemoEvents, guardianConfig } from '../domain/mockData';
 import { orderGuardianEvents } from '../domain/guardianProjection';
+import { strings } from '../i18n';
 import {
   isClockTime,
   isRecord,
@@ -42,14 +43,15 @@ export function createInitialStoredState(
 }
 
 export function parseStoredState(value: unknown): GuardianStoredState {
+  const s = strings().storage;
   if (!isRecord(value) || !Array.isArray(value.localEvents) || !isTimestamp(value.updatedAt))
-    throw new Error('本机数据格式损坏，读取已停止。');
+    throw new Error(s.corruptState);
   const legacy = value.schemaVersion === undefined || value.schemaVersion === 1;
   if (value.dataDeletionPending !== undefined && typeof value.dataDeletionPending !== 'boolean')
-    throw new Error('本机数据清除状态无效。');
+    throw new Error(s.invalidDeletionState);
   const version2 = value.schemaVersion === 2;
   if (!legacy && !version2 && value.schemaVersion !== 3 && value.schemaVersion !== 4)
-    throw new Error('本机数据版本不受支持。');
+    throw new Error(s.unsupportedVersion);
   const rawConfig = value.config;
   const config = parseGuardianConfig(
     value.schemaVersion !== 4 && isRecord(rawConfig) && isRecord(rawConfig.schedule)
@@ -64,16 +66,16 @@ export function parseStoredState(value: unknown): GuardianStoredState {
     !legacy &&
     (typeof value.isGuardianOn !== 'boolean' || !['demo', 'device'].includes(String(value.mode)))
   )
-    throw new Error('本机运行状态无效。');
+    throw new Error(s.invalidRunState);
   if ((value.schemaVersion === 3 || value.schemaVersion === 4) &&
       typeof value.isGuardianPaused !== 'boolean')
-    throw new Error('本机守护偏好无效。');
+    throw new Error(s.invalidPreference);
   let cursor = new Date(value.updatedAt);
   const events: GuardianEvent[] = [];
   // v1 only stored HH:mm. Infer the latest possible local date, walking backwards
   // across midnight. The original date cannot be recovered with certainty.
   for (const raw of [...value.localEvents].reverse()) {
-    if (!isRecord(raw)) throw new Error('事件数据损坏。');
+    if (!isRecord(raw)) throw new Error(s.corruptEvent);
     let timestamp = raw.timestamp;
     if (legacy && isClockTime(timestamp)) {
       const candidate = new Date(cursor);

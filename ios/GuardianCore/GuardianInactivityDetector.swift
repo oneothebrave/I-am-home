@@ -41,15 +41,39 @@ struct GuardianActiveWindow: Codable, Equatable {
         else { return nil }
         if date < start { return start }
         if date < end { return end }
-        return calendar.date(byAdding: .day, value: 1, to: start)
+        let startOfDay = calendar.startOfDay(for: date)
+        guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: startOfDay) else { return nil }
+        return self.date(onSameDayAs: tomorrow, minuteOfDay: startMinuteOfDay, calendar: calendar)
     }
 
     private func date(onSameDayAs date: Date, minuteOfDay: Int, calendar: Calendar) -> Date? {
+        let hour = minuteOfDay / 60
+        let minute = minuteOfDay % 60
         var components = calendar.dateComponents([.era, .year, .month, .day], from: date)
-        components.hour = minuteOfDay / 60
-        components.minute = minuteOfDay % 60
+        components.hour = hour
+        components.minute = minute
         components.second = 0
-        return calendar.date(from: components)
+        if let exact = calendar.date(from: components),
+           calendar.component(.hour, from: exact) == hour,
+           calendar.component(.minute, from: exact) == minute {
+            return exact
+        }
+        // On DST spring-forward days, a wall-clock time in the skipped hour has no exact match
+        // (Calendar.date(from:) shifts forward into the next hour). Fall back to the first
+        // valid instant after the gap on the same calendar day.
+        let startOfDay = calendar.startOfDay(for: date)
+        var timeOnly = DateComponents()
+        timeOnly.hour = hour
+        timeOnly.minute = minute
+        timeOnly.second = 0
+        if let shifted = calendar.nextDate(
+            after: startOfDay.addingTimeInterval(-1),
+            matching: timeOnly,
+            matchingPolicy: .nextTime
+        ), calendar.isDate(shifted, inSameDayAs: date) {
+            return shifted
+        }
+        return nil
     }
 
     private static func parse(_ value: String) throws -> Int {
@@ -95,30 +119,35 @@ struct GuardianInactivityState: Codable, Equatable {
         return true
     }
 
-    mutating func enterHome(at date: Date) {
+    mutating func enterHome(at date: Date, trustedLocation: Bool = true) {
         homePresence = .home
         awaySince = nil
         lastMovementAt = nil
         alertEmittedAt = nil
-        lastTrustedLocationAt = later(lastTrustedLocationAt, date)
+        if trustedLocation { lastTrustedLocationAt = later(lastTrustedLocationAt, date) }
     }
 
-    mutating func leaveHome(at date: Date) {
+    mutating func leaveHome(at date: Date, trustedLocation: Bool = true) {
         guard homePresence != .away else {
-            lastTrustedLocationAt = later(lastTrustedLocationAt, date)
+            if trustedLocation { lastTrustedLocationAt = later(lastTrustedLocationAt, date) }
             return
         }
         homePresence = .away
         awaySince = date
         lastMovementAt = date
-        lastTrustedLocationAt = later(lastTrustedLocationAt, date)
+        if trustedLocation { lastTrustedLocationAt = later(lastTrustedLocationAt, date) }
         alertEmittedAt = nil
     }
 
     mutating func observeTrustedLocation(outsideHome: Bool, at date: Date) {
         lastTrustedLocationAt = later(lastTrustedLocationAt, date)
-        if outsideHome { leaveHome(at: date) }
-        else { enterHome(at: date) }
+        if outsideHome { leaveHome(at: date, trustedLocation: true) }
+        else { enterHome(at: date, trustedLocation: true) }
+    }
+
+    mutating func observeRegionPresence(outsideHome: Bool, at date: Date) {
+        if outsideHome { leaveHome(at: date, trustedLocation: false) }
+        else { enterHome(at: date, trustedLocation: false) }
     }
 
     /// Returns true only when this movement resolves an already emitted inactivity alert.

@@ -1,4 +1,5 @@
 import type { GuardianConfig } from '../domain/types';
+import { strings } from '../i18n';
 import type { GuardianNativeStatus } from './GuardianNative';
 
 export type GuardianControlPhase =
@@ -29,7 +30,7 @@ const phaseFor = (status: GuardianNativeStatus): GuardianControlPhase => {
 };
 
 const message = (error: unknown) =>
-  error instanceof Error ? error.message : String(error || '原生守护操作失败。');
+  error instanceof Error ? error.message : String(error || strings().native.controlDefaultError);
 
 export function startGuardianControl(
   native: NativeGuardianController,
@@ -103,7 +104,7 @@ export function startGuardianControl(
           const confirmed = enabled
             ? status.isGuardianOn && status.isMonitoring && status.isGuardianPaused === false
             : !status.isGuardianOn && !status.isMonitoring && status.isGuardianPaused === true;
-          if (!confirmed) throw new Error('原生守护状态与本次操作不一致，请重试。');
+          if (!confirmed) throw new Error(strings().native.controlStateMismatch);
           accept(status);
         } catch (error) {
           await reconcileAfterFailure(error);

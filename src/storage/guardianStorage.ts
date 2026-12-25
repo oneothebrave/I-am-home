@@ -1,3 +1,4 @@
+import { strings } from '../i18n';
 import type { GuardianStoredState } from './guardianSchema';
 export type { GuardianStoredState } from './guardianSchema';
 
@@ -39,7 +40,7 @@ export function createFallbackGuardianStorage(
   const degraded = (error: unknown) => {
     status = {
       durability: 'memory',
-      error: error instanceof Error ? error.message : '本机存储不可用。',
+      error: error instanceof Error ? error.message : strings().native.storageFallbackUnavailable,
     };
   };
   return {

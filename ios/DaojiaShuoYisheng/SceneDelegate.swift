@@ -23,6 +23,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   }
 
   func sceneDidBecomeActive(_ scene: UIScene) {
+    if let rootView = window?.rootViewController?.view {
+      GuardianLayoutMetricsCenter.shared.refresh(from: rootView)
+    }
     defer { hasBecomeActive = true }
     guard hasBecomeActive else { return }
     GuardianBootstrap.restore(reason: "scene-active")

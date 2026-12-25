@@ -122,7 +122,11 @@ final class GuardianEventStore {
                 state.version = 6
                 // Legacy builds did not distinguish test runs. Never promote their queued alerts.
                 var migrated = state
-                resetRiskSession(in: &migrated, reason: "升级后已进入测试模式，请检查设置后选择正式模式。", at: Date())
+                resetRiskSession(in: &migrated, code: "policyChanged",
+                                 reason: GuardianL10n.text(
+                                    en: "Switched to Test Mode after upgrade. Please review settings before choosing Live Mode.",
+                                    zh: "升级后已进入测试模式，请检查设置后选择正式模式。"
+                                 ), at: Date())
                 state = migrated
                 needsCommit = true
             }
@@ -138,7 +142,10 @@ final class GuardianEventStore {
                 state.criticalMessageOperations[index].shortcutAttemptPending = false
                 if state.criticalMessageOperations[index].shortcutAttemptError == nil {
                     state.criticalMessageOperations[index].shortcutAttemptError =
-                        "自动运行短信快捷指令已停用；待发送短信仍保存在本机。"
+                        GuardianL10n.text(
+                            en: "Automatic shortcut SMS sending is disabled; pending messages remain saved on this device.",
+                            zh: "自动运行短信快捷指令已停用；待发送短信仍保存在本机。"
+                        )
                 }
                 needsCommit = true
             }
@@ -164,12 +171,20 @@ final class GuardianEventStore {
         guard !enabled || !next.userPaused else { throw GuardianCoreError.invalidConfiguration }
         next.enabled = enabled
         if !enabled && wasEnabled {
-            resetRiskSession(in: &next, reason: "守护已暂停，本轮风险检查已结束。", at: Date())
+            resetRiskSession(in: &next, code: "guardianPaused",
+                             reason: GuardianL10n.text(
+                                en: "Monitoring paused; this risk check cycle has ended.",
+                                zh: "守护已暂停，本轮风险检查已结束。"
+                             ), at: Date())
         }
         if let monitoringPolicy {
             try monitoringPolicy.validate()
             if monitoringPolicy != next.monitoringPolicy {
-                resetRiskSession(in: &next, reason: "守护规则已改变，重新开始风险检查。", at: Date())
+                resetRiskSession(in: &next, code: "policyChanged",
+                                 reason: GuardianL10n.text(
+                                    en: "Monitoring rules changed; starting a fresh risk check cycle.",
+                                    zh: "守护规则已改变，重新开始风险检查。"
+                                 ), at: Date())
             }
             next.monitoringPolicy = monitoringPolicy
             next.noMotionThresholdMinutes = monitoringPolicy.noMotionThresholdMinutes
@@ -177,7 +192,11 @@ final class GuardianEventStore {
         if !enabled {
             cancelUnsentCriticalMessages(
                 eventId: next.activeInactivityIncidentEventId,
-                reason: "守护已暂停，本次未发送的家人短信已取消。",
+                code: "guardianPaused",
+                reason: GuardianL10n.text(
+                    en: "Monitoring paused; unsent family SMS alerts were cancelled.",
+                    zh: "守护已暂停，本次未发送的家人短信已取消。"
+                ),
                 at: Date(),
                 in: &next
             )
@@ -199,7 +218,11 @@ final class GuardianEventStore {
         if !geofences.contains(where: { $0.kind == "home" }) {
             cancelUnsentCriticalMessages(
                 eventId: next.activeInactivityIncidentEventId,
-                reason: "已移除家庭地点，本次未发送的家人短信已取消。",
+                code: "configChanged",
+                reason: GuardianL10n.text(
+                    en: "Home place removed; unsent family SMS alerts were cancelled.",
+                    zh: "已移除家庭地点，本次未发送的家人短信已取消。"
+                ),
                 at: Date(),
                 in: &next
             )
@@ -221,7 +244,11 @@ final class GuardianEventStore {
         try policy.validate()
         guard policy != state.monitoringPolicy || activeWindow != state.activeWindow else { return }
         var next = state
-        resetRiskSession(in: &next, reason: "守护规则已改变，旧告警已结束并重新计时。", at: Date())
+        resetRiskSession(in: &next, code: "policyChanged",
+                         reason: GuardianL10n.text(
+                            en: "Monitoring rules changed; previous alert closed and timers restarted.",
+                            zh: "守护规则已改变，旧告警已结束并重新计时。"
+                         ), at: Date())
         next.monitoringPolicy = policy
         next.noMotionThresholdMinutes = policy.noMotionThresholdMinutes
         next.activeWindow = activeWindow
@@ -232,6 +259,7 @@ final class GuardianEventStore {
     func reconcileClock(at date: Date) throws -> Bool {
         var next = state
         var changed = next.inactivity.reconcileClock(at: date)
+        if next.riskState.reconcileClock(at: date) { changed = true }
         if next.movementAnchor.map({ $0.timestamp > date.addingTimeInterval(5) }) == true {
             next.movementAnchor = nil
             changed = true
@@ -244,15 +272,18 @@ final class GuardianEventStore {
         return changed
     }
 
-    private func resetRiskSession(in next: inout State, reason: String, at date: Date) {
+    private func resetRiskSession(in next: inout State, code: String, reason: String, at date: Date) {
         let ids = Set(next.criticalMessageOperations.map(\.eventId))
-        for id in ids { cancelUnsentCriticalMessages(eventId: id, reason: reason, at: date, in: &next) }
+        for id in ids {
+            cancelUnsentCriticalMessages(eventId: id, code: code, reason: reason, at: date, in: &next)
+        }
         next.activeRiskEventIds = [:]
         next.riskState = GuardianRiskState()
         next.activeInactivityIncidentAt = nil
         next.activeInactivityIncidentEventId = nil
         next.inactivity.suspendAwayTracking()
-        next.events.append(GuardianEvent(type: .guardianSessionReset, title: "本轮守护检查已结束",
+        next.events.append(GuardianEvent(type: .guardianSessionReset,
+            title: GuardianL10n.text(en: "Monitoring Cycle Ended", zh: "本轮守护检查已结束"),
             description: reason, timestamp: date, source: "user",
             isTest: next.monitoringPolicy.mode == .test))
     }
@@ -272,26 +303,43 @@ final class GuardianEventStore {
             let isRisk: Bool
             switch transition {
             case .lowBattery:
-                type = .lowBattery; title = "家外手机电量偏低"
-                detail = "手机在家外，电量低于 20% 且未充电，建议家人留意。"
+                type = .lowBattery
+                title = GuardianL10n.text(en: "Low Battery Away From Home", zh: "家外手机电量偏低")
+                detail = GuardianL10n.text(
+                    en: "Phone is away from home with battery below 20% and not charging.",
+                    zh: "手机在家外，电量低于 20% 且未充电，建议家人留意。"
+                )
                 reason = nil; activeKey = GuardianEventType.lowBattery.rawValue; isRisk = true
             case .batteryRecovered:
-                type = .batteryRecovered; title = "低电量提醒已解除"
-                detail = "手机已连接充电、电量恢复或结束家外守护。"
+                type = .batteryRecovered
+                title = GuardianL10n.text(en: "Low Battery Cleared", zh: "低电量提醒已解除")
+                detail = GuardianL10n.text(
+                    en: "Phone is charging, battery recovered, or away monitoring ended.",
+                    zh: "手机已连接充电、电量恢复或结束家外守护。"
+                )
                 reason = nil; activeKey = GuardianEventType.lowBattery.rawValue; isRisk = false
             case .locationLost(let cause):
-                type = .locationLost; title = "位置守护需要留意"
+                type = .locationLost
+                title = GuardianL10n.text(en: "Location Monitoring Needs Attention", zh: "位置守护需要留意")
                 detail = cause.explanation
                 reason = cause.rawValue; activeKey = GuardianEventType.locationLost.rawValue; isRisk = true
             case .locationRestored:
-                type = .locationRestored; title = "位置异常提醒已解除"
+                type = .locationRestored
+                title = GuardianL10n.text(en: "Location Issue Cleared", zh: "位置异常提醒已解除")
                 detail = check.expectsLocation
-                    ? "已恢复可信位置及必要权限。"
-                    : "当前已结束家外位置检查；不表示已取得新的位置。"
+                    ? GuardianL10n.text(en: "Trusted location and required permissions restored.", zh: "已恢复可信位置及必要权限。")
+                    : GuardianL10n.text(
+                        en: "Away location check ended; this does not confirm a new GPS fix.",
+                        zh: "当前已结束家外位置检查；不表示已取得新的位置。"
+                    )
                 reason = nil; activeKey = GuardianEventType.locationLost.rawValue; isRisk = false
             case .locationPeriodReset:
-                type = .locationRestored; title = "旧时段的位置提醒已结束"
-                detail = "已进入新的守护时段，重新等待可信位置；不表示已经恢复定位。"
+                type = .locationRestored
+                title = GuardianL10n.text(en: "Prior Schedule Location Alert Ended", zh: "旧时段的位置提醒已结束")
+                detail = GuardianL10n.text(
+                    en: "Entered a new schedule window and waiting for a fresh trusted fix.",
+                    zh: "已进入新的守护时段，重新等待可信位置；不表示已经恢复定位。"
+                )
                 reason = nil; activeKey = GuardianEventType.locationLost.rawValue; isRisk = false
             }
             let event = GuardianEvent(type: type, title: title, description: detail,
@@ -309,8 +357,9 @@ final class GuardianEventStore {
                 }
                 next.criticalMessageOperations.append(contentsOf: prepared)
             } else {
+                let cancelCode = transition == .locationPeriodReset ? "periodReset" : "riskResolved"
                 cancelUnsentCriticalMessages(eventId: next.activeRiskEventIds[activeKey],
-                    reason: detail, at: check.date, in: &next)
+                    code: cancelCode, reason: detail, at: check.date, in: &next)
                 next.activeRiskEventIds.removeValue(forKey: activeKey)
             }
             next.events.append(event)
@@ -333,17 +382,6 @@ final class GuardianEventStore {
     func setInactivity(_ value: GuardianInactivityState) throws {
         var next = state
         next.inactivity = value
-        // A scheduled rest ends this monitoring period; a restoration does not.
-        if value.homePresence == .away && value.awaySince == nil {
-            cancelUnsentCriticalMessages(
-                eventId: next.activeInactivityIncidentEventId,
-                reason: "已离开守护时段，本次未发送的家人短信已取消。",
-                at: Date(),
-                in: &next
-            )
-            next.activeInactivityIncidentAt = nil
-            next.activeInactivityIncidentEventId = nil
-        }
         try commit(next)
     }
 
@@ -366,7 +404,10 @@ final class GuardianEventStore {
             next.criticalMessageOperations[index].resolvedAt = changedAt
             next.criticalMessageOperations[index].nextAttemptAt = nil
             next.criticalMessageOperations[index].lastErrorCode = "contactChanged"
-            next.criticalMessageOperations[index].lastError = "家人联系方式已改变，旧号码的待发送短信已取消。"
+            next.criticalMessageOperations[index].lastError = GuardianL10n.text(
+                en: "Family contact changed; pending SMS to the previous number was cancelled.",
+                zh: "家人联系方式已改变，旧号码的待发送短信已取消。"
+            )
         }
         try commit(next)
     }
@@ -422,7 +463,11 @@ final class GuardianEventStore {
         next.dataDeletionPending = true
         next.userPaused = true
         next.enabled = false
-        resetRiskSession(in: &next, reason: "正在清除本机数据，守护已停止。", at: Date())
+        resetRiskSession(in: &next, code: "dataDeletion",
+                         reason: GuardianL10n.text(
+                            en: "Erasing local data; monitoring stopped.",
+                            zh: "正在清除本机数据，守护已停止。"
+                         ), at: Date())
         try commit(next)
     }
 
@@ -455,8 +500,8 @@ final class GuardianEventStore {
         cancelUnsentCriticalMessages(
             eventId: next.activeInactivityIncidentEventId,
             reason: event.type == .returnHome
-                ? "已确认回到家中，本次未发送的家人短信已取消。"
-                : "已重新检测到活动，本次未发送的家人短信已取消。",
+                ? GuardianL10n.text(en: "Returned within Home area; unsent family SMS was cancelled.", zh: "已确认回到家中，本次未发送的家人短信已取消。")
+                : GuardianL10n.text(en: "New activity detected; unsent family SMS was cancelled.", zh: "已重新检测到活动，本次未发送的家人短信已取消。"),
             at: event.timestamp,
             in: &next
         )
@@ -525,15 +570,24 @@ final class GuardianEventStore {
             case .denied:
                 operation.status = .restricted
                 operation.lastErrorCode = "authorizationDenied"
-                operation.lastError = "这位家人尚未允许接收 Apple 关键短信。"
+                operation.lastError = GuardianL10n.text(
+                    en: "This contact has not allowed Apple Critical Messaging yet.",
+                    zh: "这位家人尚未允许接收 Apple 关键短信。"
+                )
             case .unknown:
                 operation.status = .restricted
                 operation.lastErrorCode = "authorizationRequired"
-                operation.lastError = "需要先在“家人联系方式”中授权 Apple 关键短信。"
+                operation.lastError = GuardianL10n.text(
+                    en: "Authorize Apple Critical Messaging in Family Contacts first.",
+                    zh: "需要先在“家人联系方式”中授权 Apple 关键短信。"
+                )
             case .unavailable:
                 operation.status = .restricted
                 operation.lastErrorCode = "authorizationUnavailable"
-                operation.lastError = "当前无法读取 Apple 关键短信授权。"
+                operation.lastError = GuardianL10n.text(
+                    en: "Unable to read Apple Critical Messaging authorization right now.",
+                    zh: "当前无法读取 Apple 关键短信授权。"
+                )
             }
             next.criticalMessageOperations[index] = operation
         }
@@ -674,12 +728,16 @@ final class GuardianEventStore {
         operation.nextAttemptAt = cooldownUntil
         operation.status = .retryScheduled
         operation.lastErrorCode = "cooldown"
-        operation.lastError = "为避免短时间内重复通知，将在冷却时间结束后重试。"
+        operation.lastError = GuardianL10n.text(
+            en: "Cooldown active to avoid repeated alerts; will retry once cooldown ends.",
+            zh: "为避免短时间内重复通知，将在冷却时间结束后重试。"
+        )
         return operation
     }
 
     private func cancelUnsentCriticalMessages(
         eventId: String?,
+        code: String = "riskResolved",
         reason: String,
         at date: Date,
         in next: inout State
@@ -696,7 +754,7 @@ final class GuardianEventStore {
             next.criticalMessageOperations[index].statusUpdatedAt = date
             next.criticalMessageOperations[index].resolvedAt = date
             next.criticalMessageOperations[index].nextAttemptAt = nil
-            next.criticalMessageOperations[index].lastErrorCode = "riskResolved"
+            next.criticalMessageOperations[index].lastErrorCode = code
             next.criticalMessageOperations[index].lastError = reason
         }
     }
@@ -716,7 +774,10 @@ final class GuardianEventStore {
                 operation.statusUpdatedAt = date
                 operation.nextAttemptAt = nil
                 operation.lastErrorCode = "resultUnknown"
-                operation.lastError = "上次发送结果无法确认；为避免重复短信，不会自动重发。"
+                operation.lastError = GuardianL10n.text(
+                    en: "Previous send outcome could not be confirmed; automatic retry stopped to prevent duplicate SMS.",
+                    zh: "上次发送结果无法确认；为避免重复短信，不会自动重发。"
+                )
                 changed = true
             } else if ![.accepted, .failed, .expired, .cancelled].contains(operation.status),
                       operation.expiresAt <= date {
@@ -724,7 +785,10 @@ final class GuardianEventStore {
                 operation.statusUpdatedAt = date
                 operation.nextAttemptAt = nil
                 operation.lastErrorCode = "expired"
-                operation.lastError = "告警已超过 30 分钟有效期，不再发送。"
+                operation.lastError = GuardianL10n.text(
+                    en: "Alert exceeded the 30-minute validity window and will not be sent.",
+                    zh: "告警已超过 30 分钟有效期，不再发送。"
+                )
                 changed = true
             }
             value.criticalMessageOperations[index] = operation

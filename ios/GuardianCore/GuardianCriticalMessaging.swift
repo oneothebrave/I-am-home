@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import Messages
 import UIKit
 
@@ -14,6 +15,8 @@ struct GuardianNotificationContact: Codable, Equatable {
               !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let rawPhone = dictionary["phone"] as? String,
               let priority = dictionary["priority"] as? NSNumber,
+              priority.doubleValue == Double(priority.intValue),
+              CFGetTypeID(priority) != CFBooleanGetTypeID(),
               (1...3).contains(priority.intValue)
         else { throw GuardianCoreError.invalidConfiguration }
         let phone = Self.normalizedPhone(rawPhone)
@@ -36,15 +39,15 @@ struct GuardianNotificationContact: Codable, Equatable {
         ["id": id, "name": name, "phoneNumber": phoneNumber, "priority": priority]
     }
 
-    var applePhoneNumber: String { phoneNumber.filter(\.isNumber) }
+    var applePhoneNumber: String { phoneNumber.filter { $0.isASCII && $0.isNumber } }
 
     private static func normalizedPhone(_ value: String) -> String {
-        value.filter { $0 == "+" || $0.isNumber }
+        value.filter { $0 == "+" || ($0.isASCII && $0.isNumber) }
     }
 
     private static func isValidPhone(_ value: String) -> Bool {
-        let digits = value.filter(\.isNumber)
-        return (7...15).contains(digits.count) && value.dropFirst().allSatisfy(\.isNumber)
+        let digits = value.filter { $0.isASCII && $0.isNumber }
+        return (7...15).contains(digits.count) && value.dropFirst().allSatisfy { $0.isASCII && $0.isNumber }
     }
 }
 
@@ -249,18 +252,28 @@ struct GuardianCriticalMessageOperation: Codable, Equatable {
         thresholdMinutes: Int
     ) -> [GuardianCriticalMessageOperation] {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日 HH:mm"
+        formatter.locale = Locale(identifier: GuardianL10n.isChinese ? "zh_CN" : "en_US")
+        formatter.dateFormat = GuardianL10n.isChinese ? "M月d日 HH:mm" : "MMM d, h:mm a"
         var details = [
-            "时间：\(formatter.string(from: event.timestamp))",
-            "位置：\(locationDescription(for: event))"
+            GuardianL10n.format(en: "Time: %@", zh: "时间：%@", formatter.string(from: event.timestamp)),
+            GuardianL10n.format(en: "Location: %@", zh: "位置：%@", locationDescription(for: event))
         ]
-        if let battery = event.batteryLevel { details.append("电量：\(battery)%") }
+        if let battery = event.batteryLevel {
+            details.append(GuardianL10n.format(en: "Battery: %d%%", zh: "电量：%d%%", battery))
+        }
         let summary = event.type == .noMotionForLongTime
-            ? "检测到被守护人的手机在家外已连续约\(thresholdMinutes)分钟没有明显活动。"
+            ? GuardianL10n.format(
+                en: "No significant movement was detected away from home for about %d minutes.",
+                zh: "检测到被守护人的手机在家外已连续约%d分钟没有明显活动。",
+                thresholdMinutes
+            )
             : event.description
-        let prefix = event.isTest == true ? "【到家了么·测试，不代表真实求助】" : "【到家了么】"
-        let message = "\(prefix)\(summary)\(details.joined(separator: "，"))。请联系确认。"
+        let prefix = event.isTest == true
+            ? GuardianL10n.text(en: "[I Am Home · Test, Not a Real Alert] ", zh: "【到家了么·测试，不代表真实求助】")
+            : GuardianL10n.text(en: "[I Am Home] ", zh: "【到家了么】")
+        let message = GuardianL10n.isChinese
+            ? "\(prefix)\(summary)\(details.joined(separator: "，"))。请联系确认。"
+            : "\(prefix)\(summary) \(details.joined(separator: "; ")). Please check in."
         return contacts.sorted(by: { $0.priority < $1.priority }).map { contact in
             var operation = GuardianCriticalMessageOperation(
                 id: "\(event.id):\(contact.id)",
@@ -276,28 +289,40 @@ struct GuardianCriticalMessageOperation: Codable, Equatable {
                 operation.status = .restricted
                 operation.nextAttemptAt = nil
                 operation.lastErrorCode = "testMode"
-                operation.lastError = "测试告警仅保存在本机，不会自动发送短信。"
+                operation.lastError = GuardianL10n.text(
+                    en: "Test alerts are saved on this device only and are never sent automatically.",
+                    zh: "测试告警仅保存在本机，不会自动发送短信。"
+                )
             }
             return operation
         }
     }
 
     private static func locationDescription(for event: GuardianEvent) -> String {
-        let genericLabels = Set(["家外", "守护地点外", "位置未知"])
+        let genericLabels = Set([
+            "家外", "守护地点外", "位置未知",
+            "Away from home", "Outside monitored places", "Location unknown"
+        ])
         let namedPlace = event.locationLabel.flatMap {
             genericLabels.contains($0) ? nil : $0
         }
         guard let location = event.location else {
-            return namedPlace ?? "具体位置暂无法确认"
+            return namedPlace ?? GuardianL10n.text(en: "Exact location unavailable", zh: "具体位置暂无法确认")
         }
         let coordinate = String(
-            format: "纬度 %.5f，经度 %.5f",
+            format: GuardianL10n.text(en: "Lat %.5f, Lon %.5f", zh: "纬度 %.5f，经度 %.5f"),
             locale: Locale(identifier: "en_US_POSIX"),
             location.latitude,
             location.longitude
         )
-        let accuracy = location.accuracy.map { "，精度约 \(Int($0.rounded())) 米" } ?? ""
-        if let namedPlace { return "\(namedPlace)（\(coordinate)\(accuracy)）" }
+        let accuracy = location.accuracy.map {
+            GuardianL10n.format(en: ", accuracy ~%d m", zh: "，精度约 %d 米", Int($0.rounded()))
+        } ?? ""
+        if let namedPlace {
+            return GuardianL10n.isChinese
+                ? "\(namedPlace)（\(coordinate)\(accuracy)）"
+                : "\(namedPlace) (\(coordinate)\(accuracy))"
+        }
         return "\(coordinate)\(accuracy)"
     }
 
@@ -391,9 +416,19 @@ final class GuardianCriticalMessagingGateway {
     }
 
     func send(_ operation: GuardianCriticalMessageOperation) async throws -> Bool {
-        try await messenger.send(
+        guard operation.isTest != true else {
+            throw GuardianCoreError.criticalMessagingUnavailable(
+                GuardianL10n.text(en: "Test alerts cannot be sent through the Critical Messaging gateway.", zh: "测试告警禁止通过关键短信网关发送。")
+            )
+        }
+        guard GuardianCriticalMessagingCapability.enabledForBuild else {
+            throw GuardianCoreError.criticalMessagingUnavailable(
+                GuardianL10n.text(en: "Apple Critical Messaging is not enabled in this build.", zh: "工程尚未启用 Apple 关键短信能力。")
+            )
+        }
+        return try await messenger.send(
             MSCriticalMessage(messageText: operation.messageText),
-            to: MSRecipient(phoneNumber: operation.phoneNumber.filter(\.isNumber))
+            to: MSRecipient(phoneNumber: operation.phoneNumber.filter { $0.isASCII && $0.isNumber })
         )
     }
 
@@ -444,14 +479,20 @@ final class GuardianCriticalMessagingCoordinator {
         guard !store.dataDeletionPending else { throw GuardianCoreError.invalidConfiguration }
         let epoch = generation
         guard GuardianCriticalMessagingCapability.apiAvailable else {
-            throw GuardianCoreError.criticalMessagingUnavailable("当前 iOS 版本不支持 Apple 关键短信。")
+            throw GuardianCoreError.criticalMessagingUnavailable(
+                GuardianL10n.text(en: "Apple Critical Messaging is not supported on this iOS version.", zh: "当前 iOS 版本不支持 Apple 关键短信。")
+            )
         }
         guard GuardianCriticalMessagingCapability.enabledForBuild else {
-            throw GuardianCoreError.criticalMessagingUnavailable("工程尚未启用 Apple 关键短信能力。")
+            throw GuardianCoreError.criticalMessagingUnavailable(
+                GuardianL10n.text(en: "Apple Critical Messaging is not enabled in this build.", zh: "工程尚未启用 Apple 关键短信能力。")
+            )
         }
         let contacts = store.notificationContacts
         guard !contacts.isEmpty else {
-            throw GuardianCoreError.criticalMessagingUnavailable("请先添加至少一位家人。")
+            throw GuardianCoreError.criticalMessagingUnavailable(
+                GuardianL10n.text(en: "Please add at least one family contact first.", zh: "请先添加至少一位家人。")
+            )
         }
         guard #available(iOS 18.2, *) else { return }
         let result = try await GuardianCriticalMessagingGateway().requestAuthorization(for: contacts)
@@ -498,7 +539,10 @@ final class GuardianCriticalMessagingCoordinator {
             _ = try store.reconcileCriticalMessages()
             guard store.monitoringPolicy.mode == .standard else {
                 try store.setCriticalMessagingUnavailable(code: "testMode",
-                    message: "测试告警仅保存在本机，不会自动发送短信。")
+                    message: GuardianL10n.text(
+                        en: "Test alerts are saved on this device only and are never sent automatically.",
+                        zh: "测试告警仅保存在本机，不会自动发送短信。"
+                    ))
                 publishSchedule()
                 return
             }
@@ -509,7 +553,10 @@ final class GuardianCriticalMessagingCoordinator {
             guard GuardianCriticalMessagingCapability.apiAvailable else {
                 try store.setCriticalMessagingUnavailable(
                     code: "apiUnavailable",
-                    message: "当前 iOS 版本不支持 Apple 关键短信。"
+                    message: GuardianL10n.text(
+                        en: "Apple Critical Messaging is not supported on this iOS version.",
+                        zh: "当前 iOS 版本不支持 Apple 关键短信。"
+                    )
                 )
                 publishSchedule()
                 return
@@ -517,7 +564,10 @@ final class GuardianCriticalMessagingCoordinator {
             guard GuardianCriticalMessagingCapability.enabledForBuild else {
                 try store.setCriticalMessagingUnavailable(
                     code: "buildNotConfigured",
-                    message: "工程尚未启用 Apple 关键短信；告警内容已保存在本机。"
+                    message: GuardianL10n.text(
+                        en: "Apple Critical Messaging is not enabled in this build; alert content is saved on this device.",
+                        zh: "工程尚未启用 Apple 关键短信；告警内容已保存在本机。"
+                    )
                 )
                 publishSchedule()
                 return
@@ -546,7 +596,10 @@ final class GuardianCriticalMessagingCoordinator {
                         try store.completeCriticalMessageAttempt(
                             id: operation.id, accepted: accepted,
                             errorCode: accepted ? nil : "sendRejected",
-                            errorMessage: accepted ? nil : "系统没有接受这次关键短信发送请求。",
+                            errorMessage: accepted ? nil : GuardianL10n.text(
+                                en: "The system did not accept this Critical Messaging request.",
+                                zh: "系统没有接受这次关键短信发送请求。"
+                            ),
                             retryable: !accepted)
                     case .failure(let error):
                         let classification = Self.classify(error)
@@ -560,7 +613,7 @@ final class GuardianCriticalMessagingCoordinator {
             publishSchedule()
         } catch {
             guard epoch == generation, !Task.isCancelled else { return }
-            NSLog("Critical Messaging processing failed (%@): %@", reason, String(describing: error))
+            NSLog("Critical Messaging processing failed (%@): %@", reason, GuardianCoreError.safeSummary(for: error))
             onUpdate?()
             publishSchedule()
         }
@@ -574,21 +627,71 @@ final class GuardianCriticalMessagingCoordinator {
 
     private static func classify(_ error: Error) -> (code: String, message: String, retryable: Bool) {
         guard #available(iOS 18.2, *), let messagingError = error as? MSCriticalMessagingError else {
-            return ("unknown", "关键短信发送失败：\(error.localizedDescription)", true)
+            return (
+                "unknown",
+                GuardianL10n.format(
+                    en: "Critical Messaging send failed (%@).",
+                    zh: "关键短信发送失败（%@）。",
+                    GuardianCoreError.safeSummary(for: error)
+                ),
+                true
+            )
         }
         switch messagingError {
         case .notAuthorized:
-            return ("notAuthorized", "这位家人尚未授权接收 Apple 关键短信。", false)
+            return (
+                "notAuthorized",
+                GuardianL10n.text(
+                    en: "This family contact has not authorized Apple Critical Messaging.",
+                    zh: "这位家人尚未授权接收 Apple 关键短信。"
+                ),
+                false
+            )
         case .notSupported:
-            return ("notSupported", "当前设备或运行状态不支持发送 Apple 关键短信。", false)
+            return (
+                "notSupported",
+                GuardianL10n.text(
+                    en: "This device or state does not support sending Apple Critical Messaging.",
+                    zh: "当前设备或运行状态不支持发送 Apple 关键短信。"
+                ),
+                false
+            )
         case .invalidAuthenticationRequest:
-            return ("invalidAuthorization", "关键短信收件人授权无效，需要重新设置。", false)
+            return (
+                "invalidAuthorization",
+                GuardianL10n.text(
+                    en: "Recipient authorization for Critical Messaging is invalid and must be re-requested.",
+                    zh: "关键短信收件人授权无效，需要重新设置。"
+                ),
+                false
+            )
         case .sendFailed:
-            return ("sendFailed", "蜂窝网络、SIM 卡、号码或系统频率限制导致发送失败。", true)
+            return (
+                "sendFailed",
+                GuardianL10n.text(
+                    en: "Sending failed due to cellular network, SIM, phone number, or system rate limits.",
+                    zh: "蜂窝网络、SIM 卡、号码或系统频率限制导致发送失败。"
+                ),
+                true
+            )
         case .unknown:
-            return ("unknown", "Apple 关键短信返回未知错误。", true)
+            return (
+                "unknown",
+                GuardianL10n.text(
+                    en: "Apple Critical Messaging returned an unknown error.",
+                    zh: "Apple 关键短信返回未知错误。"
+                ),
+                true
+            )
         @unknown default:
-            return ("unknown", "Apple 关键短信返回未知错误。", true)
+            return (
+                "unknown",
+                GuardianL10n.text(
+                    en: "Apple Critical Messaging returned an unknown error.",
+                    zh: "Apple 关键短信返回未知错误。"
+                ),
+                true
+            )
         }
     }
 }

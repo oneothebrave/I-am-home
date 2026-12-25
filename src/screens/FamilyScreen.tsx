@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { InfoLine, Section } from '../components/Primitives';
 import type { GuardianContact } from '../domain/types';
+import { strings, useAppLocale } from '../i18n';
 import type { CriticalMessagingPreparation } from '../native/criticalMessaging';
 import { styles } from '../styles/appStyles';
 import { isPhone, normalizePhone } from '../domain/validation';
@@ -10,25 +11,28 @@ import { createId } from '../utils/id';
 function latestOperationLabel(
   operation: CriticalMessagingPreparation['operations'][number] | undefined,
 ) {
-  if (!operation) return '暂无告警';
-  if (operation.isTest) return '最近：测试告警，仅本机记录';
+  const s = strings().family.latestStatus;
+  if (!operation) return s.none;
+  if (operation.isTest) return s.test;
   switch (operation.status) {
     case 'prepared':
-      return '最近：等待后台发送';
+      return s.prepared;
     case 'sending':
-      return `最近：正在提交（第 ${operation.attemptCount} 次）`;
+      return s.sending(operation.attemptCount);
     case 'retryScheduled':
-      return `最近：等待重试（已尝试 ${operation.attemptCount} 次）`;
+      return s.retryScheduled(operation.attemptCount);
     case 'accepted':
-      return '最近：系统已接受';
+      return s.accepted;
     case 'failed':
-      return '最近：发送失败';
+      return s.failed;
     case 'restricted':
-      return '最近：发送受限';
+      return s.restricted;
     case 'expired':
-      return '最近：已过有效期';
+      return s.expired;
     case 'cancelled':
-      return '最近：风险已解除';
+      return operation.lastErrorCode === 'riskResolved'
+        ? s.cancelledResolved
+        : s.cancelledOther;
   }
 }
 
@@ -57,6 +61,8 @@ export function FamilyScreen({
   testNotificationPending?: boolean;
   showNotificationPolicy?: boolean;
 }) {
+  useAppLocale();
+  const s = strings().family;
   const [name, setName] = useState('');
   const [relation, setRelation] = useState('');
   const [phone, setPhone] = useState('');
@@ -70,12 +76,7 @@ export function FamilyScreen({
       authorization.status,
     ]) ?? [],
   );
-  const authorizationLabel = {
-    unknown: '尚未授权',
-    approved: '已允许',
-    denied: '未允许',
-    unavailable: '暂时无法读取',
-  } as const;
+  const authorizationLabel = s.authorizationLabels;
   const latestOperationByContact = new Map<
     string,
     CriticalMessagingPreparation['operations'][number]
@@ -88,14 +89,14 @@ export function FamilyScreen({
 
   const handleAddContact = () => {
     if (!canAddMore || !name.trim() || !phone.trim()) {
-      setError('请输入姓名和联系电话，最多添加 3 位家人。');
+      setError(s.addErrorRequired);
       return;
     }
     if (
       !isPhone(phone) ||
       contacts.some((contact) => normalizePhone(contact.phone) === normalizePhone(phone))
     ) {
-      setError('联系电话无效或已在名单中。');
+      setError(s.addErrorDuplicateOrInvalid);
       return;
     }
     setError('');
@@ -103,7 +104,7 @@ export function FamilyScreen({
     onAddContact({
       id: createId('contact'),
       name: name.trim(),
-      relation: relation.trim() || '家人',
+      relation: relation.trim() || s.defaultRelation,
       phone: normalizePhone(phone),
       priority: contacts.length + 1,
     });
@@ -123,9 +124,9 @@ export function FamilyScreen({
 
   return (
     <>
-      <Section title="家人名单">
+      <Section title={s.listTitle}>
         {contacts.length === 0 && (
-          <Text style={styles.emptyListText}>还没有家人信息。</Text>
+          <Text style={styles.emptyListText}>{s.emptyList}</Text>
         )}
         {contacts.map((contact) => (
           <View style={styles.contactRow} key={contact.id}>
@@ -135,13 +136,13 @@ export function FamilyScreen({
                 {contact.relation} · {contact.phone}
               </Text>
             </View>
-            <Text style={styles.priority}>第 {contact.priority} 位</Text>
+            <Text style={styles.priority}>{s.priorityLabel(contact.priority)}</Text>
             <TouchableOpacity
               activeOpacity={0.8}
               onPress={() => onRemoveContact(contact.id)}
               style={styles.removeButton}
             >
-              <Text style={styles.removeButtonText}>删</Text>
+              <Text style={styles.removeButtonText}>{s.removeButton}</Text>
             </TouchableOpacity>
           </View>
         ))}
@@ -155,37 +156,43 @@ export function FamilyScreen({
             }}
             style={styles.secondaryOutlineButton}
           >
-            <Text style={styles.secondaryOutlineButtonText}>增加家人信息</Text>
+            <Text style={styles.secondaryOutlineButtonText}>{s.addButton}</Text>
           </TouchableOpacity>
         )}
       </Section>
 
       {isAddingContact && (
-        <Section title="增加家人信息">
+        <Section title={s.addSectionTitle}>
           {!!error && (
             <Text accessibilityRole="alert" style={styles.errorText}>
               {error}
             </Text>
           )}
           <TextInput
+            accessibilityLabel={s.nameLabel}
             autoFocus
+            maxLength={20}
             onChangeText={setName}
-            placeholder="姓名"
+            placeholder={s.namePlaceholder}
             placeholderTextColor="#9A9387"
             style={styles.input}
             value={name}
           />
           <TextInput
+            accessibilityLabel={s.relationLabel}
+            maxLength={12}
             onChangeText={setRelation}
-            placeholder="关系"
+            placeholder={s.relationPlaceholder}
             placeholderTextColor="#9A9387"
             style={styles.input}
             value={relation}
           />
           <TextInput
+            accessibilityLabel={s.phoneLabel}
             keyboardType="phone-pad"
+            maxLength={24}
             onChangeText={setPhone}
-            placeholder="手机号"
+            placeholder={s.phonePlaceholder}
             placeholderTextColor="#9A9387"
             style={styles.input}
             value={phone}
@@ -195,7 +202,7 @@ export function FamilyScreen({
             onPress={handleAddContact}
             style={styles.secondaryButton}
           >
-            <Text style={styles.secondaryButtonText}>保存家人信息</Text>
+            <Text style={styles.secondaryButtonText}>{s.saveContactButton}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             accessibilityRole="button"
@@ -203,23 +210,23 @@ export function FamilyScreen({
             onPress={cancelAddingContact}
             style={styles.formCancelLink}
           >
-            <Text style={styles.formCancelLinkText}>取消</Text>
+            <Text style={styles.formCancelLinkText}>{s.cancel}</Text>
           </TouchableOpacity>
         </Section>
       )}
 
-      <Section title="Apple 关键短信">
+      <Section title={s.criticalSectionTitle}>
         <Text style={styles.settingHelpText}>
           {criticalMessaging?.buildConfigured
-            ? '授权后，系统检测到有效风险时可在后台直接向家人发送短信。系统接受发送不代表家人已经阅读。'
-            : '当前安装包尚未启用 Apple 关键短信。发送状态机已经就绪，但现在只会在本机准备并记录告警。'}
+            ? s.criticalHelpEnabled
+            : s.criticalHelpDisabled}
         </Text>
         {contacts.map((contact) => {
           const status = authorizationByContact.get(contact.id) ?? 'unknown';
           const operation = latestOperationByContact.get(contact.id);
           const authorization = criticalMessaging?.buildConfigured
             ? authorizationLabel[status]
-            : '等待工程启用';
+            : s.waitingBuildConfig;
           return (
             <InfoLine
               key={`critical-${contact.id}`}
@@ -241,7 +248,7 @@ export function FamilyScreen({
               ]}
             >
               <Text style={styles.primaryButtonText}>
-                {criticalMessagingAuthorizationPending ? '正在处理…' : '允许关键短信通知家人'}
+                {criticalMessagingAuthorizationPending ? s.requestAuthBusy : s.requestAuthButton}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -254,22 +261,25 @@ export function FamilyScreen({
                 criticalMessagingAuthorizationPending && styles.secondaryButtonDisabled,
               ]}
             >
-              <Text style={styles.secondaryOutlineButtonText}>刷新关键短信授权</Text>
+              <Text style={styles.secondaryOutlineButtonText}>{s.refreshAuthButton}</Text>
             </TouchableOpacity>
           </>
         )}
         <Text style={styles.shortcutFootnote}>
-          有效期 {criticalMessaging?.policy.validityMinutes ?? 30} 分钟，最多尝试 {criticalMessaging?.policy.maximumAttempts ?? 3} 次；风险解除或过期后不会补发。
+          {s.policyFootnote(
+            criticalMessaging?.policy.validityMinutes ?? 30,
+            criticalMessaging?.policy.maximumAttempts ?? 3,
+          )}
         </Text>
       </Section>
 
-      <Section title="备用短信测试">
+      <Section title={s.shortcutSectionTitle}>
         <Text style={styles.settingHelpText}>
-          测试短信由 iPhone 自带的“快捷指令”发出，不经过第三方通知平台，只需安装一次。
+          {s.shortcutHelp}
         </Text>
 
         <Text style={styles.shortcutInstallText}>
-          直发版使用唯一名称，并明确接收 App 传入的快捷指令输入。它已关闭“显示编写表单”，会自动使用 App 中保存的第 1 位家人手机号和通知内容。
+          {s.shortcutDetail}
         </Text>
 
         <TouchableOpacity
@@ -278,7 +288,7 @@ export function FamilyScreen({
           onPress={onInstallShortcut}
           style={styles.secondaryOutlineButton}
         >
-          <Text style={styles.secondaryOutlineButtonText}>安装短信快捷指令直发版</Text>
+          <Text style={styles.secondaryOutlineButtonText}>{s.installShortcutButton}</Text>
         </TouchableOpacity>
         <TouchableOpacity
           accessibilityRole="button"
@@ -291,19 +301,19 @@ export function FamilyScreen({
           ]}
         >
           <Text style={styles.primaryButtonText}>
-            {testNotificationPending ? '正在打开…' : firstContact ? '发送测试短信' : '请先添加家人'}
+            {testNotificationPending ? s.openingShortcutButton : firstContact ? s.sendTestButton : s.addFamilyFirstButton}
           </Text>
         </TouchableOpacity>
         <Text style={styles.shortcutFootnote}>
-          快捷指令只在用户点击“发送测试短信”时运行，不参与风险自动通知。首次无交互发送时，如果 iOS 显示“始终允许”，请选择它。可能产生短信费用。
+          {s.shortcutFootnote}
         </Text>
       </Section>
 
       {showNotificationPolicy && (
-        <Section title="通知策略">
-          <InfoLine label="直接通知家人" value="检测到异常后，不打扰本人，直接进入家人通知队列。" />
-          <InfoLine label="通知顺序" value="按家人优先级逐个发送。" />
-          <InfoLine label="通知内容" value="包含最后位置、最后信号、电量和异常原因。" />
+        <Section title={s.policySectionTitle}>
+          <InfoLine label={s.policyRow1Label} value={s.policyRow1Value} />
+          <InfoLine label={s.policyRow2Label} value={s.policyRow2Value} />
+          <InfoLine label={s.policyRow3Label} value={s.policyRow3Value} />
         </Section>
       )}
     </>

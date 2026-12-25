@@ -541,3 +541,48 @@ test('foreground clock rollback immediately warns without stopping or restarting
     assert.equal(f.saved().localEvents.length, 1);
   } finally { await f.close(); }
 });
+
+test('standard mode blocks removing the last home place or last family contact', async () => {
+  const f = await fixture({
+    configure(initial) {
+      initial.config.schedule.monitoringMode = 'standard';
+      initial.config.geofences = [initial.config.geofences[0]];
+      initial.config.contacts = [initial.config.contacts[0]];
+    },
+  });
+  try {
+    await press(f, '地点');
+    const places = f.renderer.root.find((node) => node.type?.name === 'PlacesScreen');
+    await act(async () => { places.props.onRemoveGeofence(initialHomeId(places)); });
+    assert.equal(f.saved().config.geofences.length, 1);
+    assert.match(textOf(f.renderer.root), /不能删除唯一的“家”地点/);
+    await press(f, '我的');
+    const my = f.renderer.root.find((node) => node.type?.name === 'MyScreen');
+    await act(async () => { my.props.onRemoveContact(my.props.contacts[0].id); });
+    assert.equal(f.saved().config.contacts.length, 1);
+    assert.match(textOf(f.renderer.root), /至少需要保留一位家人/);
+  } finally { await f.close(); }
+});
+
+function initialHomeId(placesNode) {
+  return placesNode.props.geofences.find((g) => g.kind === 'home').id;
+}
+
+test('30-second clock tick keeps MyScreen events array reference stable', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const f = await fixture({
+    configure(initial) {
+      initial.localEvents = [
+        { id: 'e1', type: 'RETURN_HOME', source: 'geofence', title: '回到家', description: '家',
+          timestamp: new Date(Date.now() - 1000).toISOString() },
+      ];
+    },
+  });
+  try {
+    await press(f, '我的');
+    const beforeEvents = f.renderer.root.find((node) => node.type?.name === 'MyScreen').props.events;
+    await act(async () => { t.mock.timers.tick(30_000); });
+    const afterEvents = f.renderer.root.find((node) => node.type?.name === 'MyScreen').props.events;
+    assert.equal(afterEvents, beforeEvents);
+  } finally { await f.close(); }
+});

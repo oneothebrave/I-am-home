@@ -11,10 +11,50 @@ export const styles = StyleSheet.create({
     backgroundColor: '#F7F4ED',
     flex: 1,
   },
+  shellHorizontal: {
+    flexDirection: 'row',
+  },
+  mainColumn: {
+    flex: 1,
+  },
   container: {
     paddingHorizontal: 20,
     paddingTop: 22,
     paddingBottom: 32,
+  },
+  containerCentered: {
+    alignSelf: 'center',
+    width: '100%',
+  },
+  dualHorizontalRow: {
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+  },
+  dualVerticalPane: {
+    justifyContent: 'center',
+  },
+  sideRail: {
+    backgroundColor: '#FFFDF8',
+    borderColor: '#E5DED2',
+    borderRightWidth: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 16,
+  },
+  sideRailButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 68,
+    paddingVertical: 10,
+  },
+  myMasterHeader: {
+    color: '#1F211D',
+    fontSize: 19,
+    fontWeight: '800',
+    marginBottom: 12,
+  },
+  myMenuRowActive: {
+    backgroundColor: '#F1F6F3',
   },
   tabBar: {
     backgroundColor: '#FFFDF8',
@@ -124,6 +164,9 @@ export const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 34,
   },
+  iconButtonDisabled: {
+    opacity: 0.4,
+  },
   iconButtonText: {
     color: '#332F28',
     fontSize: 18,
@@ -136,7 +179,8 @@ export const styles = StyleSheet.create({
     height: 34,
     justifyContent: 'center',
     marginLeft: 8,
-    width: 38,
+    minWidth: 44,
+    paddingHorizontal: 10,
   },
   removeButtonText: {
     color: '#8A2E22',
@@ -899,7 +943,7 @@ export const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     paddingTop: 1,
     textAlign: 'right',
-    width: 48,
+    width: 76,
   },
   diagnosticTimelineRail: {
     alignItems: 'center',

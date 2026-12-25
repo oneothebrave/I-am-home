@@ -1,10 +1,6 @@
 # 模式分离与原生风险执行器
 
-更新：2026-09-28。代码位于 Windows 仓库 E:\I-am-home。
-
-## 已实现与验证范围
-
-测试/正式模式、低电量、长时间无可信位置的代码已接入。Windows 已通过类型检查、79 项 Node/React 测试和 iOS JavaScript 打包。iOS target 和测试 target 已加入新的 GuardianRiskDetector.swift；Swift 测试源从 21 项增至 31 项，当前机器没有 Swift/Xcode，本轮未运行 XCTest、原生编译或 iPhone 安装。
+更新时间：2026-10-16。本文描述当前模式与执行器规则；本机环境、JS 验证及待执行的原生验收见 [README 当前状态与验证基线](../README.md#当前状态与验证基线)。
 
 Critical Messaging 构建开关仍为 false，未添加 entitlement；两个执行器可以记录本机风险和准备通知操作，不能据此宣称家人会收到短信。
 
@@ -13,7 +9,7 @@ Critical Messaging 构建开关仍为 false，未添加 entitlement；两个执�
 - “我的 → 守护模式/守护时间”可切换测试、正式模式，切换需要用户确认。
 - 新设备和旧数据升级后使用测试模式。地点、家人、暂停意图、原有停留阈值及历史记录均保留。
 - 测试模式两个时间阈值允许 1–240 分钟，有“使用 1 分钟测试阈值”入口。新原生事件含 isTest，标题带“测试”；准备的短信也有测试标识。
-- 正式模式阈值允许 15–240 分钟。默认停留和位置中断均为 120 分钟；从测试切到正式时，小于 15 分钟的值恢复为 120 分钟。15 分钟是本轮用于隔离短时测试的工程限制，不表示已完成正式产品的误报/漏报校准。
+- 正式模式阈值允许 15–240 分钟。默认停留和位置中断均为 120 分钟；从测试切到正式时，小于 15 分钟的值恢复为 120 分钟。15 分钟是用于隔离短时测试的工程限制，不表示已完成正式产品的误报/漏报校准。
 - 进入正式模式需真实“家”、至少一位家人、始终定位、精确位置、后台 App 刷新和围栏同步。原生再次校验，不能仅改 JS 文案绕过。
 - JS 按顺序传递完整规则快照，原生一次保存模式、阈值和守护时段。同一配置重放不会重新计时；模式/规则变化会结束旧风险周期、取消未发送操作，再开始检查。实际已提交的短信不能撤回。
 - 测试告警仅在本机记录；即使以后启用短信 entitlement，测试模式和 isTest 操作仍不能进入自动发送。人工快捷指令测试保留原有确认弹窗和测试正文。
@@ -52,18 +48,7 @@ Critical Messaging 构建开关仍为 false，未添加 entitlement；两个执�
 
 ## Mac 和真机验收
 
-在 Mac 恢复本机依赖，使用同一 bundle ID com.llingrui.iamhome 覆盖安装，保留真机旧数据。先运行：
-
-~~~sh
-npm run typecheck
-npm test
-npm run bundle:ios
-mise exec -- bundle exec pod install --project-directory=ios
-xcodebuild -workspace ios/DaojiaShuoYisheng.xcworkspace \
-  -scheme DaojiaShuoYisheng -showdestinations
-~~~
-
-从实际列出的模拟器选择 destination，用同一 scheme 执行 test，再构建 Release。该轮新增到 31 项；后续数据管理工作已扩充到 37 项，应运行当前全部测试，详见 [最新验收清单](data-lifecycle-and-place-status.md)。不要用 JS bundle 通过替代 Swift 编译结论。
+先按 [Mac 验收入口](storage-integrity-and-mac-acceptance.md#mac-一次执行完整验收) 运行全部原生测试和 Release 模拟器构建，再使用同一 bundle ID `com.llingrui.iamhome` 覆盖安装，保留真机旧数据。JS bundle 通过不能替代 Swift 编译。
 
 | 场景 | 验收重点 |
 | --- | --- |

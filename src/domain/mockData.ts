@@ -1,45 +1,60 @@
-import type { GuardianConfig, GuardianEvent, GuardianStatusSnapshot } from './types';
+import { strings } from '../i18n';
+import type { GuardianConfig, GuardianEvent } from './types';
 
-export const guardianConfig: GuardianConfig = {
-  geofences: [
+function buildDemoGeofences(): GuardianConfig['geofences'] {
+  const s = strings().mockData;
+  return [
     {
       id: 'home',
-      name: '家',
+      name: s.homeName,
       kind: 'home',
       center: { latitude: 30.2741, longitude: 120.1551 },
       radiusMeters: 160,
     },
     {
       id: 'orchard',
-      name: '果园',
+      name: s.orchardName,
       kind: 'work',
       center: { latitude: 30.3012, longitude: 120.1044 },
       radiusMeters: 320,
     },
     {
       id: 'mountain-pass',
-      name: '山脚路口',
+      name: s.waypointName,
       kind: 'waypoint',
       center: { latitude: 30.2925, longitude: 120.1288 },
       radiusMeters: 260,
     },
-  ],
-  contacts: [
+  ];
+}
+
+function buildDemoContacts(): GuardianConfig['contacts'] {
+  const s = strings().mockData;
+  return [
     {
       id: 'contact-1',
-      name: '阿明',
-      relation: '儿子',
+      name: s.contact1Name,
+      relation: s.contact1Relation,
       phone: '13800000000',
       priority: 1,
     },
     {
       id: 'contact-2',
-      name: '小兰',
-      relation: '女儿',
+      name: s.contact2Name,
+      relation: s.contact2Relation,
       phone: '13900000000',
       priority: 2,
     },
-  ],
+  ];
+}
+
+export const guardianConfig: GuardianConfig = {
+  get geofences() {
+    return buildDemoGeofences();
+  },
+  get contacts() {
+    return buildDemoContacts();
+  },
   schedule: {
     monitoringMode: 'test',
     locationLostThresholdMinutes: 120,
@@ -50,19 +65,14 @@ export const guardianConfig: GuardianConfig = {
   },
 };
 
-const statusSnapshot: GuardianStatusSnapshot = {
-  status: 'attention',
-  headline: '需要留意',
-  detail: '手机在果园附近停留较久，需要家人联系确认。',
-  lastSafeSignal: '今天 10:18 检测到移动',
-  locationLabel: '果园附近',
-  batteryLevel: 24,
-  events: [
+export function createDemoEvents(now = Date.now()): GuardianEvent[] {
+  const s = strings().mockData;
+  const templates: GuardianEvent[] = [
     {
       id: 'e1',
       type: 'LEAVE_HOME',
-      title: '离开家',
-      description: '手机离开家的守护范围。',
+      title: s.leaveHomeTitle,
+      description: s.leaveHomeDesc,
       timestamp: '08:05',
       source: 'geofence',
       batteryLevel: 82,
@@ -70,8 +80,8 @@ const statusSnapshot: GuardianStatusSnapshot = {
     {
       id: 'e2',
       type: 'ENTER_WORK_AREA',
-      title: '经过山脚路口',
-      description: '进入山脚路口的守护范围，路线符合平常模式。',
+      title: s.passWaypointTitle,
+      description: s.passWaypointDesc,
       timestamp: '08:26',
       source: 'geofence',
       batteryLevel: 79,
@@ -79,8 +89,8 @@ const statusSnapshot: GuardianStatusSnapshot = {
     {
       id: 'e3',
       type: 'ENTER_WORK_AREA',
-      title: '到达果园',
-      description: '进入果园附近的劳作范围。',
+      title: s.enterOrchardTitle,
+      description: s.enterOrchardDesc,
       timestamp: '08:42',
       source: 'geofence',
       batteryLevel: 76,
@@ -88,8 +98,8 @@ const statusSnapshot: GuardianStatusSnapshot = {
     {
       id: 'e4',
       type: 'MOTION_DETECTED',
-      title: '检测到移动',
-      description: '运动趋势正常，维持安全状态。',
+      title: s.motionTitle,
+      description: s.motionDesc,
       timestamp: '10:18',
       source: 'motion',
       batteryLevel: 53,
@@ -97,8 +107,8 @@ const statusSnapshot: GuardianStatusSnapshot = {
     {
       id: 'e5',
       type: 'LOW_BATTERY',
-      title: '电量偏低',
-      description: '手机电量低于 20%，且仍在劳作地点附近。',
+      title: s.lowBatteryTitle,
+      description: s.lowBatteryDesc,
       timestamp: '14:55',
       source: 'battery',
       batteryLevel: 18,
@@ -106,21 +116,18 @@ const statusSnapshot: GuardianStatusSnapshot = {
     {
       id: 'e6',
       type: 'LONG_STAY',
-      title: '停留较久',
-      description: '已在果园附近停留超过 2 小时，进入关注。',
+      title: s.longStayTitle,
+      description: s.longStayDesc,
       timestamp: '15:42',
       source: 'location',
       batteryLevel: 18,
     },
-  ],
-};
-
-export function createDemoEvents(now = Date.now()): GuardianEvent[] {
-  return statusSnapshot.events.map((event, index, events) => ({
+  ];
+  return templates.map((event, index, events) => ({
     ...event,
     id: `demo-${now}-${index}`,
     timestamp: new Date(now - (events.length - index) * 60_000).toISOString(),
     simulated: true,
-    locationLabel: index === 0 ? '家附近' : '果园附近',
+    locationLabel: index === 0 ? s.nearHome : s.nearOrchard,
   }));
 }

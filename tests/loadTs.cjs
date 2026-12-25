@@ -24,7 +24,15 @@ exports.createLoader = (mocks = {}) => {
       if (Object.hasOwn(mocks, name)) return mocks[name];
       if (name.startsWith('.')) {
         const target = path.resolve(path.dirname(filename), name);
-        return load(fs.existsSync(target + '.ts') ? target + '.ts' : target + '.tsx');
+        const candidates = [
+          target + '.ts',
+          target + '.tsx',
+          path.join(target, 'index.ts'),
+          path.join(target, 'index.tsx'),
+          target,
+        ];
+        const resolved = candidates.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
+        return load(resolved ?? target + '.tsx');
       }
       return require(name);
     };

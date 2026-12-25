@@ -1,0 +1,8 @@
+"app.display_name" = "到家了么";
+"picker.cancel" = "取消";
+"picker.done" = "完成";
+"picker.open_failed" = "无法打开时间选择器。";
+"picker.read_failed" = "无法读取所选时间。";
+"storage.invalid_check_request" = "本机存储检查请求无效。";
+"storage.integrity_error" = "本机存储文件缺失、损坏或不一致，未确认读取或保存成功。";
+"storage.protection_error" = "本机数据保护检查未完成，请解锁设备后重试。";

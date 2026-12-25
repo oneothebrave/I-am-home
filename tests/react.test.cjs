@@ -10,8 +10,10 @@ const openedUrls = [];
 let pickedTime = null;
 const load = createLoader({
   '@react-native-async-storage/async-storage': {},
+  '../assets/guardian-shield.png': 'shield.png',
   'react-native': {
     Alert: { alert() {} },
+    Image: 'Image',
     Linking: {
       async openSettings() {},
       async openURL(url) {
@@ -41,7 +43,7 @@ const { createInitialStoredState } = load('src/storage/guardianSchema.ts');
 const { useGuardian } = load('src/state/useGuardian.ts');
 const { RulesScreen } = load('src/screens/RulesScreen.tsx');
 const { PlacesScreen } = load('src/screens/PlacesScreen.tsx');
-const { describeCurrentPlace } = load('src/screens/OverviewScreen.tsx');
+const { OverviewScreen, describeCurrentPlace } = load('src/screens/OverviewScreen.tsx');
 const { MyScreen } = load('src/screens/MyScreen.tsx');
 const {
   DiagnosticsScreen,
@@ -65,7 +67,7 @@ const now = Date.parse('2026-09-08T10:00:00Z');
 test('shortcut installer and notification open the expected system URLs', async () => {
   openedUrls.length = 0;
   const message = composeShortcutTestMessage('小林');
-  const input = { phone: '18768106491', message };
+  const input = { phone: '13800000001', message };
   const url = new URL(buildShortcutNotificationUrl(input));
 
   assert.equal(url.protocol, 'shortcuts:');
@@ -296,6 +298,158 @@ test('React StrictMode loads once and renders an SOS queued before hydration', a
   await act(async () => {
     renderer.unmount();
   });
+});
+
+test('OverviewScreen stays fail-closed on unknown status and prioritizes highest-progress contact', async () => {
+  const createdAt = new Date(now - 60_000).toISOString();
+  const expiresAt = new Date(now + 20 * 60_000).toISOString();
+  const snapshot = {
+    status: 'unknown',
+    headline: '暂时无法确认',
+    detail: '暂时没有可用的位置或活动记录。',
+    lastSafeSignal: '暂无记录',
+    locationLabel: '位置未知',
+    events: [],
+  };
+  let renderer;
+  await act(async () => {
+    renderer = create(
+      React.createElement(OverviewScreen, {
+        criticalMessaging: {
+          apiAvailable: true,
+          buildConfigured: true,
+          automaticSendingEnabled: true,
+          requiresBackgroundExecution: true,
+          readiness: 'authorizationDenied',
+          recipients: [
+            { id: 'first', name: '女儿', phoneNumber: '+8613800000001', priority: 1 },
+            { id: 'second', name: '儿子', phoneNumber: '+8613800000002', priority: 2 },
+          ],
+          authorizations: [],
+          policy: { validityMinutes: 30, maximumAttempts: 3, retryDelaysSeconds: [60, 300], cooldownMinutes: 10 },
+          operations: [
+            {
+              id: 'e1:first', eventId: 'e1', contactId: 'first', contactName: '女儿',
+              phoneNumber: '+8613800000001', messageText: '测试内容', createdAt,
+              status: 'accepted', statusUpdatedAt: createdAt, authorizationStatus: 'approved',
+              attemptCount: 1, expiresAt, acceptedAt: createdAt, shortcutAttemptPending: false,
+            },
+            {
+              id: 'e1:second', eventId: 'e1', contactId: 'second', contactName: '儿子',
+              phoneNumber: '+8613800000002', messageText: '测试内容', createdAt,
+              status: 'restricted', statusUpdatedAt: createdAt, authorizationStatus: 'denied',
+              attemptCount: 0, expiresAt, shortcutAttemptPending: false,
+            },
+          ],
+        },
+        currentLocationState: 'idle',
+        geofences: [],
+        guardianReady: true,
+        guardianStatus: '',
+        isGuardianOn: true,
+        mode: 'device',
+        now,
+        snapshot,
+        tone: { label: '待确认', background: '#EEF0F2', foreground: '#454B50', accent: '#758087' },
+      }),
+    );
+  });
+  try {
+    const copy = renderer.root.findAllByType('Text').map((node) => node.children.join('')).join('\n');
+    assert.match(copy, /暂时无法确认/);
+    assert.doesNotMatch(copy, /✓|守护中/);
+    assert.match(copy, /系统已接受家人短信/);
+    assert.match(copy, /共 2 位家人中已有 1 位获系统接受/);
+  } finally {
+    await act(async () => renderer.unmount());
+  }
+});
+
+test('PlacesScreen shows attention instead of healthy when guardianReady is false', async () => {
+  let renderer;
+  await act(async () => {
+    renderer = create(
+      React.createElement(PlacesScreen, {
+        geofences: [{ id: 'home', name: '家', kind: 'home', center: { latitude: 30, longitude: 120 }, radiusMeters: 150 }],
+        geofenceSyncStatus: 'synced',
+        guardianReady: false,
+        isGuardianOn: true,
+        isGuardianPaused: false,
+        mode: 'device',
+        onActivateDeviceMode() {},
+        onAdjustRadius() {},
+        async onGetCurrentLocation() { throw Error('unused'); },
+        onOpenSettings() {},
+        onRemoveGeofence() {},
+        async onRetryGeofenceSync() {},
+        async onSaveCurrentLocation() {},
+      }),
+    );
+  });
+  try {
+    const copy = renderer.root.findAllByType('Text').map((node) => node.children.join('')).join('\n');
+    assert.match(copy, /已设置 1 个地点/);
+    assert.match(copy, /需要处理/);
+    assert.doesNotMatch(copy, /守护正常|已守护 1 个地点/);
+  } finally {
+    await act(async () => renderer.unmount());
+  }
+});
+
+test('FamilyScreen distinguishes non-recovery cancellation from riskResolved', async () => {
+  const createdAt = new Date(now - 60_000).toISOString();
+  const expiresAt = new Date(now + 20 * 60_000).toISOString();
+  const contacts = [
+    { id: 'first', name: '女儿', relation: '女儿', phone: '+8613800000001', priority: 1 },
+    { id: 'second', name: '儿子', relation: '儿子', phone: '+8613800000002', priority: 2 },
+  ];
+  let renderer;
+  await act(async () => {
+    renderer = create(
+      React.createElement(FamilyScreen, {
+        contacts,
+        criticalMessaging: {
+          apiAvailable: true,
+          buildConfigured: true,
+          automaticSendingEnabled: true,
+          requiresBackgroundExecution: true,
+          readiness: 'ready',
+          recipients: contacts.map((c) => ({ id: c.id, name: c.name, phoneNumber: c.phone, priority: c.priority })),
+          authorizations: contacts.map((c) => ({ contactId: c.id, phoneNumber: c.phone, status: 'approved', checkedAt: createdAt })),
+          policy: { validityMinutes: 30, maximumAttempts: 3, retryDelaysSeconds: [60, 300], cooldownMinutes: 10 },
+          operations: [
+            {
+              id: 'e1:first', eventId: 'e1', contactId: 'first', contactName: '女儿',
+              phoneNumber: contacts[0].phone, messageText: '测试', createdAt,
+              status: 'cancelled', statusUpdatedAt: createdAt, authorizationStatus: 'approved',
+              attemptCount: 0, expiresAt, lastErrorCode: 'guardianPaused',
+              lastError: '守护已暂停', shortcutAttemptPending: false,
+            },
+            {
+              id: 'e2:second', eventId: 'e2', contactId: 'second', contactName: '儿子',
+              phoneNumber: contacts[1].phone, messageText: '测试', createdAt,
+              status: 'cancelled', statusUpdatedAt: createdAt, authorizationStatus: 'approved',
+              attemptCount: 0, expiresAt, lastErrorCode: 'riskResolved',
+              lastError: '已重新检测到活动', shortcutAttemptPending: false,
+            },
+          ],
+        },
+        onAddContact() {},
+        onInstallShortcut() {},
+        onRemoveContact() {},
+        onRequestCriticalMessagingAuthorization() {},
+        onRefreshCriticalMessagingAuthorization() {},
+        onSendTestNotification() {},
+      }),
+    );
+  });
+  try {
+    const copy = renderer.root.findAllByType('Text').map((node) => node.children.join('')).join('\n');
+    assert.match(copy, /最近：已取消（未发送）/);
+    assert.match(copy, /最近：风险已解除/);
+  } finally {
+    await act(async () => renderer.unmount());
+  }
 });
 
 test('guardian times use the native picker and persist only a valid interval', async () => {
@@ -533,7 +687,7 @@ test('guardian diagnostics explain background health without exposing coordinate
       automaticSendingEnabled: false,
       requiresBackgroundExecution: true,
       readiness: 'buildNotConfigured',
-      recipients: [{ id: 'family', name: '家人', phoneNumber: '18768106491', priority: 1 }],
+      recipients: [{ id: 'family', name: '家人', phoneNumber: '13800000001', priority: 1 }],
       authorizations: [],
       policy: {
         validityMinutes: 30,
@@ -547,7 +701,7 @@ test('guardian diagnostics explain background health without exposing coordinate
           eventId: 'risk',
           contactId: 'family',
           contactName: '家人',
-          phoneNumber: '18768106491',
+          phoneNumber: '13800000001',
           messageText: '测试短信正文',
           createdAt: new Date(now - 80_000).toISOString(),
           statusUpdatedAt: new Date(now - 80_000).toISOString(),
@@ -564,7 +718,7 @@ test('guardian diagnostics explain background health without exposing coordinate
   const report = buildGuardianDiagnosticReport(input);
   assert.match(report, /报告不包含电话号码、短信正文或经纬度/);
   assert.match(report, /定位事件唤醒/);
-  assert.doesNotMatch(report, /30\.123456|120\.654321|18768106491/);
+  assert.doesNotMatch(report, /30\.123456|120\.654321|13800000001/);
 
   const recent = buildGuardianRecentConfirmation(input);
   assert.equal(recent.title, '重新检测到活动');

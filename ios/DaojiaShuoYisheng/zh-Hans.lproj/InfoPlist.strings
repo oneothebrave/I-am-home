@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "到家了么";
+"NSLocationWhenInUseUsageDescription" = "用于设置家庭与劳作地点，并在守护开启时判断是否进入或离开这些区域。";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "守护开启后，即使应用不在前台，也需要定位来记录重要位置变化和围栏事件。";
+"NSMotionUsageDescription" = "用于结合运动信号判断设备是否可能长时间没有活动。";
+"NSCriticalMessagingUsageDescription" = "当系统检测到可能需要帮助的异常情况时，用于向已设置的家人发送重要短信。";

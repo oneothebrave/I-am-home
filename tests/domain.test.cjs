@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { createLoader } = require('./loadTs.cjs');
 const load = createLoader();
 const { buildGuardianSnapshot } = load('src/domain/riskEngine.ts');
+const { isPhone, normalizePhone } = load('src/domain/validation.ts');
 const { guardianConfig: config, createDemoEvents } = load('src/domain/mockData.ts');
 const { isWithinGuardianWindow } = load('src/domain/guardianSchedule.ts');
 const now = Date.parse('2026-09-08T08:30:00Z');
@@ -141,4 +142,23 @@ test('out-of-order replay keeps the chronological alarm; future confirmations ar
     ]).status,
     'emergency',
   );
+});
+
+test('SOS always starts a fresh incident id and RISK_ESCALATED passive risk clears on recovery', () => {
+  const escalated = event('RISK_ESCALATED', 1);
+  const lowBattery = event('LOW_BATTERY', 2);
+  assert.equal(snapshot([escalated, lowBattery, event('BATTERY_RECOVERED', 3)]).incident, undefined);
+  assert.equal(snapshot([escalated, event('MOTION_DETECTED', 2)]).status, 'emergency');
+  const sosWithOldId = event('SOS_SENT', 4, { incidentId: risk.id });
+  const sosResult = snapshot([risk, notified, sosWithOldId, event('FAMILY_ACKNOWLEDGED', 5, {
+    incidentId: risk.id, contactId: 'contact-1',
+  })]);
+  assert.equal(sosResult.incident.id, sosWithOldId.id);
+  assert.equal(sosResult.incident.acknowledgedBy, undefined);
+});
+
+test('phone normalization strips pasted non-breaking spaces and bidi control characters', () => {
+  const pasted = '\u202A+86\u00A0138\u00A00000\u00A00001\u202C';
+  assert.equal(normalizePhone(pasted), '13800000001');
+  assert.equal(isPhone(pasted), true);
 });

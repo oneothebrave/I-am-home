@@ -1,6 +1,27 @@
+import { isEnglishLocale, strings } from '../i18n';
 import { projectGuardianEvents } from './guardianProjection';
 import { formatEventTime } from '../utils/time';
 import type { GuardianEvent, GuardianStatusSnapshot } from './types';
+
+const futureRiskTypes = new Set([
+  'SOS_SENT',
+  'RISK_ESCALATED',
+  'LONG_STAY',
+  'LOW_BATTERY',
+  'LOCATION_LOST',
+  'NO_MOTION_FOR_LONG_TIME',
+]);
+
+export function hasClockUncertainty(events: GuardianEvent[], now = Date.now()): boolean {
+  if (!Number.isFinite(now) || !Number.isFinite(new Date(now).getTime())) return true;
+  return events.some((event) => {
+    const time = Date.parse(event.timestamp);
+    return (
+      Number.isFinite(time) &&
+      (time > now + 5_000 || (time > now && futureRiskTypes.has(event.type)))
+    );
+  });
+}
 
 export function buildGuardianSnapshot(
   events: GuardianEvent[],
@@ -8,28 +29,28 @@ export function buildGuardianSnapshot(
 ): GuardianStatusSnapshot {
   const projection = projectGuardianEvents(events, now);
   const { incident, lastSafeEvent } = projection;
-  const clockUncertain = !Number.isFinite(now) || !Number.isFinite(new Date(now).getTime()) ||
-    projection.events.some((event) => Date.parse(event.timestamp) > now + 5_000);
+  const clockUncertain = hasClockUncertainty(projection.events, now);
   const isFresh =
     !clockUncertain && lastSafeEvent && now >= Date.parse(lastSafeEvent.timestamp) &&
     now - Date.parse(lastSafeEvent.timestamp) <= maxSafeAgeMinutes * 60_000;
   const status = incident?.severity ?? (isFresh ? 'safe' : 'unknown');
+  const s = strings().riskEngine;
   const riskReason = incident
     ? incident.kind === 'sos'
       ? incident.trigger.description
-      : incident.risks.map((event) => event.description).join('；') || incident.trigger.description
-    : clockUncertain ? '记录时间晚于手机当前时间，暂时无法确认告警状态。' : '当前没有未解除的告警。';
+      : incident.risks.map((event) => event.description).join(isEnglishLocale() ? '; ' : '；') || incident.trigger.description
+    : clockUncertain ? s.clockUncertainReason : s.noActiveAlerts;
   const headline = incident
     ? incident.kind === 'sos'
-      ? '求助尚未解除'
+      ? s.sosUnresolved
       : incident.severity === 'emergency'
-        ? '需要家人确认'
-        : '检测到异常'
+        ? s.needFamilyConfirmation
+        : s.issueDetected
     : isFresh
       ? lastSafeEvent.type === 'RETURN_HOME'
-        ? '已经到家'
-        : '状态正常'
-      : '暂时无法确认';
+        ? s.arrivedHome
+        : s.statusNormal
+      : s.unableToConfirm;
   return {
     status,
     clockUncertain,
@@ -38,10 +59,10 @@ export function buildGuardianSnapshot(
       ? riskReason
       : isFresh
         ? lastSafeEvent.description
-        : '暂时没有可用的位置或活动记录。',
+        : s.noRecentSignals,
     lastSafeSignal: lastSafeEvent
       ? `${formatEventTime(lastSafeEvent.timestamp, now)} ${lastSafeEvent.title}`
-      : '暂无记录',
+      : s.noRecord,
     locationLabel: projection.locationLabel,
     batteryLevel: projection.batteryLevel,
     riskReason,

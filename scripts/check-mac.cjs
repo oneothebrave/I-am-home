@@ -43,9 +43,12 @@ function availableSimulators(source) {
 
 function validateTestSummary(source, expected) {
   const summary = JSON.parse(source);
-  if (!Number.isSafeInteger(expected) || expected < 1 || summary.testResult !== 'Passed' ||
+  const result = summary.testResult ?? summary.result;
+  if (!Number.isSafeInteger(expected) || expected < 1 || result !== 'Passed' ||
+      (summary.testResult !== undefined && summary.result !== undefined && summary.testResult !== summary.result) ||
       summary.totalTestCount !== expected || summary.passedTests !== expected ||
-      summary.failedTests !== 0 || summary.skippedTests !== 0)
+      summary.failedTests !== 0 || summary.skippedTests !== 0 ||
+      (summary.expectedFailures !== undefined && summary.expectedFailures !== 0))
     throw Error('原生测试结果不完整或未全部通过；请查看 xcresult（不接受零测试、跳过或未知格式）');
   return { total: summary.totalTestCount, passed: summary.passedTests, failed: 0, skipped: 0 };
 }
@@ -53,9 +56,9 @@ function validateTestSummary(source, expected) {
 function inspectRepository(root, io = fs) {
   const read = (file) => io.readFileSync(path.join(root, file), 'utf8');
   for (const file of ['node_modules/react-native/package.json', 'ios/DaojiaShuoYisheng.xcworkspace/contents.xcworkspacedata']) {
-    if (!io.existsSync(path.join(root, file))) throw Error('环境未准备：' + file + '，请按 HANDOFF.md 手动安装依赖');
+    if (!io.existsSync(path.join(root, file))) throw Error('环境未准备：' + file + '，请按 README.md 手动安装依赖');
   }
-  if (read('ios/Pods/Manifest.lock') !== read('ios/Podfile.lock')) throw Error('Pods 与锁文件不同，请先按 HANDOFF.md 更新本地 Pods');
+  if (read('ios/Pods/Manifest.lock') !== read('ios/Podfile.lock')) throw Error('Pods 与锁文件不同，请先按 README.md 更新本地 Pods');
   const { parsePbxProject } = require('./config-parsers.cjs');
   const { objects } = parsePbxProject(read('ios/DaojiaShuoYisheng.xcodeproj/project.pbxproj'));
   const targets = Object.values(objects).filter((entry) => entry.isa === 'PBXNativeTarget' && entry.name === TARGET);
@@ -92,10 +95,6 @@ function createReportDirectory(root, io = fs) {
 function commandRunner(command, args, { cwd, logPath } = {}) {
   return new Promise((resolve, reject) => {
     const descriptor = logPath ? fs.openSync(logPath, 'wx', 0o600) : undefined;
-    const child = spawn(command, args, { cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
-      // mise exec auto-installs by default. Keep checks read-only for tool setup,
-      // and prevent bundle check from rewriting dependency resolution.
-      env: { ...process.env, MISE_AUTO_INSTALL: 'false', MISE_EXEC_AUTO_INSTALL: 'false', BUNDLE_FROZEN: 'true' } });
     const limit = 4 * 1024 * 1024;
     let stdout = '', stderr = '', truncated = false, settled = false;
     const finish = (error, result) => {
@@ -104,6 +103,16 @@ function commandRunner(command, args, { cwd, logPath } = {}) {
       if (descriptor !== undefined) fs.closeSync(descriptor);
       if (error) reject(error); else resolve(result);
     };
+    let child;
+    try {
+      child = spawn(command, args, { cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
+        // mise exec auto-installs by default. Keep checks read-only for tool setup,
+        // and prevent bundle check from rewriting dependency resolution.
+        env: { ...process.env, MISE_AUTO_INSTALL: 'false', MISE_EXEC_AUTO_INSTALL: 'false', BUNDLE_FROZEN: 'true' } });
+    } catch (error) {
+      finish(Error('无法启动 ' + command + '：' + error.message));
+      return;
+    }
     const append = (chunk, stream) => {
       if (settled) return;
       try {

@@ -42,7 +42,8 @@ struct GuardianEvent: Codable {
          locationLabel: String? = nil, isTest: Bool = false, riskReason: String? = nil) {
         id = UUID().uuidString
         self.type = type
-        self.title = isTest ? "【测试】\(title)" : title
+        let testPrefix = GuardianL10n.text(en: "[Test] ", zh: "【测试】")
+        self.title = isTest ? "\(testPrefix)\(title)" : title
         self.description = description
         self.timestamp = timestamp
         receivedAt = Date()

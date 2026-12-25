@@ -17,16 +17,43 @@ final class GuardianNativeModule: RCTEventEmitter {
                            rejecter reject: @escaping RCTPromiseRejectBlock) {
         let access: GuardianStorageIntegrity.Access
         do { access = try GuardianStorageIntegrity.Access(request) }
-        catch { reject("STORAGE_INTEGRITY_ERROR", "本机存储检查请求无效。", nil); return }
+        catch {
+            reject(
+                "STORAGE_INTEGRITY_ERROR",
+                GuardianL10n.bundleString(
+                    "storage.invalid_check_request",
+                    en: "Invalid local storage verification request.",
+                    zh: "本机存储检查请求无效。"
+                ),
+                nil
+            )
+            return
+        }
         let check: (Bool) -> Void = { authorized in
             self.storageProtectionQueue.async {
                 do {
                     try GuardianStorageIntegrity.check(access, deletionAuthorized: authorized)
                     resolve("checked-v2")
                 } catch is GuardianStorageIntegrity.IntegrityError {
-                    reject("STORAGE_INTEGRITY_ERROR", "本机存储文件缺失、损坏或不一致，未确认读取或保存成功。", nil)
+                    reject(
+                        "STORAGE_INTEGRITY_ERROR",
+                        GuardianL10n.bundleString(
+                            "storage.integrity_error",
+                            en: "Local storage files are missing, corrupted, or inconsistent. Read or save could not be confirmed.",
+                            zh: "本机存储文件缺失、损坏或不一致，未确认读取或保存成功。"
+                        ),
+                        nil
+                    )
                 } catch {
-                    reject("STORAGE_PROTECTION_ERROR", "本机数据保护检查未完成，请解锁设备后重试。", nil)
+                    reject(
+                        "STORAGE_PROTECTION_ERROR",
+                        GuardianL10n.bundleString(
+                            "storage.protection_error",
+                            en: "Device data protection check did not complete. Unlock your iPhone and try again.",
+                            zh: "本机数据保护检查未完成，请解锁设备后重试。"
+                        ),
+                        nil
+                    )
                 }
             }
         }
@@ -41,8 +68,14 @@ final class GuardianNativeModule: RCTEventEmitter {
     }
 
     override static func requiresMainQueueSetup() -> Bool { true }
+    override func constantsToExport() -> [AnyHashable: Any]! {
+        [
+            "appLanguage": GuardianL10n.appLanguage,
+            "localeIdentifier": Locale.current.identifier
+        ]
+    }
     override func supportedEvents() -> [String] {
-        ["GuardianEvent", "GuardianError", "GuardianMessagingUpdate"]
+        ["GuardianEvent", "GuardianError", "GuardianMessagingUpdate", "GuardianLayoutMetrics"]
     }
 
     override func startObserving() {
@@ -55,17 +88,39 @@ final class GuardianNativeModule: RCTEventEmitter {
             }
             self.runtime.onError = { [weak self] error in
                 guard let self, self.observing else { return }
-                self.sendEvent(withName: "GuardianError", body: ["message": String(describing: error)])
+                self.sendEvent(withName: "GuardianError", body: ["message": GuardianCoreError.safeSummary(for: error)])
             }
             self.runtime.onMessagingUpdate = { [weak self] in
                 guard let self, self.observing else { return }
                 self.sendEvent(withName: "GuardianMessagingUpdate", body: [:])
             }
+            GuardianLayoutMetricsCenter.shared.onUpdate = { [weak self] snapshot in
+                guard let self, self.observing else { return }
+                self.sendEvent(withName: "GuardianLayoutMetrics", body: snapshot.toDictionary())
+            }
         }
     }
 
     override func stopObserving() {
-        DispatchQueue.main.async { [weak self] in self?.observing = false }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.observing = false
+            GuardianLayoutMetricsCenter.shared.onUpdate = nil
+        }
+    }
+
+    @objc(getLayoutMetrics:rejecter:)
+    func getLayoutMetrics(
+        resolve: @escaping RCTPromiseResolveBlock,
+        rejecter reject: @escaping RCTPromiseRejectBlock
+    ) {
+        DispatchQueue.main.async {
+            if let rootView = self.activeWindowRootView() {
+                GuardianLayoutMetricsCenter.shared.attach(to: rootView)
+                GuardianLayoutMetricsCenter.shared.refresh(from: rootView)
+            }
+            resolve(GuardianLayoutMetricsCenter.shared.current.toDictionary())
+        }
     }
 
     private func perform(_ resolve: @escaping RCTPromiseResolveBlock, _ reject: @escaping RCTPromiseRejectBlock,
@@ -74,7 +129,7 @@ final class GuardianNativeModule: RCTEventEmitter {
             do { resolve(try operation(self.runtime)) }
             catch {
                 self.runtime.remember(error)
-                reject("GUARDIAN_ERROR", error.localizedDescription, error)
+                reject("GUARDIAN_ERROR", GuardianCoreError.safeSummary(for: error), nil)
             }
         }
     }
@@ -103,7 +158,7 @@ final class GuardianNativeModule: RCTEventEmitter {
                     "dataDeletionPending": store.dataDeletionPending,
                     "monitoringMode": store.monitoringPolicy.mode.rawValue,
                     "riskHealth": store.riskState.dictionary,
-                    "lastError": runtime.lastError.map { String(describing: $0) } ?? "",
+                    "lastError": runtime.lastError.map { GuardianCoreError.safeSummary(for: $0) } ?? "",
                     "reliability": runtime.reliabilityDiagnostics] as [String: Any]
         }
     }
@@ -243,7 +298,7 @@ final class GuardianNativeModule: RCTEventEmitter {
                     resolve(nil)
                 } catch {
                     self.runtime.remember(error)
-                    reject("CRITICAL_MESSAGING_ERROR", error.localizedDescription, error)
+                    reject("CRITICAL_MESSAGING_ERROR", GuardianCoreError.safeSummary(for: error), nil)
                 }
             }
         }
@@ -261,7 +316,7 @@ final class GuardianNativeModule: RCTEventEmitter {
                     resolve(nil)
                 } catch {
                     self.runtime.remember(error)
-                    reject("CRITICAL_MESSAGING_ERROR", error.localizedDescription, error)
+                    reject("CRITICAL_MESSAGING_ERROR", GuardianCoreError.safeSummary(for: error), nil)
                 }
             }
         }
@@ -283,11 +338,11 @@ final class GuardianNativeModule: RCTEventEmitter {
                             "timestamp": formatter.string(from: location.timestamp)
                         ])
                     case .failure(let error):
-                        reject("LOCATION_ERROR", error.localizedDescription, error)
+                        reject("LOCATION_ERROR", GuardianCoreError.safeSummary(for: error), nil)
                     }
                 }
             } catch {
-                reject("LOCATION_ERROR", error.localizedDescription, error)
+                reject("LOCATION_ERROR", GuardianCoreError.safeSummary(for: error), nil)
             }
         }
     }
@@ -314,7 +369,11 @@ final class GuardianNativeModule: RCTEventEmitter {
                   ),
                   let presenter = self.activeViewController()
             else {
-                reject("TIME_PICKER_ERROR", "无法打开时间选择器。", GuardianCoreError.invalidConfiguration)
+                reject(
+                    "TIME_PICKER_ERROR",
+                    GuardianL10n.bundleString("picker.open_failed", en: "Unable to open time picker.", zh: "无法打开时间选择器。"),
+                    GuardianCoreError.invalidConfiguration
+                )
                 return
             }
 
@@ -330,7 +389,11 @@ final class GuardianNativeModule: RCTEventEmitter {
                     }
                     let components = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute], from: date)
                     guard let hour = components.hour, let minute = components.minute else {
-                        reject("TIME_PICKER_ERROR", "无法读取所选时间。", GuardianCoreError.invalidConfiguration)
+                        reject(
+                            "TIME_PICKER_ERROR",
+                            GuardianL10n.bundleString("picker.read_failed", en: "Unable to read selected time.", zh: "无法读取所选时间。"),
+                            GuardianCoreError.invalidConfiguration
+                        )
                         return
                     }
                     resolve(String(format: "%02d:%02d", hour, minute))
@@ -339,20 +402,32 @@ final class GuardianNativeModule: RCTEventEmitter {
             controller.modalPresentationStyle = .pageSheet
             controller.isModalInPresentation = true
             if let sheet = controller.sheetPresentationController {
-                sheet.detents = [.medium()]
+                sheet.detents = [.medium(), .large()]
                 sheet.prefersGrabberVisible = true
+                sheet.prefersEdgeAttachedInCompactHeight = true
+                sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
             }
             presenter.present(controller, animated: true)
         }
     }
 
+    private func activeWindowRootView() -> UIView? {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let ordered = scenes.filter { $0.activationState == .foregroundActive } +
+            scenes.filter { $0.activationState == .foregroundInactive }
+        let windows = ordered.flatMap(\.windows)
+        let window = windows.first(where: \.isKeyWindow) ?? windows.first(where: { !$0.isHidden })
+        return window?.rootViewController?.view
+    }
+
     private func activeViewController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
-            .filter { $0.activationState == .foregroundActive }
-        guard let root = scenes
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)?
+        let ordered = scenes.filter { $0.activationState == .foregroundActive } +
+            scenes.filter { $0.activationState == .foregroundInactive }
+        let windows = ordered.flatMap(\.windows)
+        guard let root = (windows.first(where: \.isKeyWindow) ?? windows.first(where: { !$0.isHidden }))?
             .rootViewController else { return nil }
         var current = root
         while true {
@@ -373,7 +448,16 @@ final class GuardianNativeModule: RCTEventEmitter {
     @objc(sendSOS:rejecter:)
     func sendSOS(resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
         perform(resolve, reject) { runtime in
-            try runtime.record(GuardianEvent(type: .sosSent, title: "主动求助", description: "已记录求助，请直接联系家人。", timestamp: Date(), source: "user"))
+            try runtime.record(GuardianEvent(
+                type: .sosSent,
+                title: GuardianL10n.text(en: "Manual SOS Sent", zh: "主动求助"),
+                description: GuardianL10n.text(
+                    en: "SOS recorded on this device. Please contact family directly.",
+                    zh: "已记录求助，请直接联系家人。"
+                ),
+                timestamp: Date(),
+                source: "user"
+            ))
             return nil
         }
     }
@@ -439,7 +523,7 @@ final class GuardianNativeModule: RCTEventEmitter {
                         "notifications": notifications,
                         "backgroundRefresh": backgroundRefresh
                     ])
-                } catch { reject("GUARDIAN_ERROR", error.localizedDescription, error) }
+                } catch { reject("GUARDIAN_ERROR", GuardianCoreError.safeSummary(for: error), nil) }
             }
         }
     }
@@ -467,12 +551,18 @@ private final class GuardianTimePickerViewController: UIViewController {
         view.backgroundColor = .systemGroupedBackground
 
         let cancel = UIButton(type: .system)
-        cancel.setTitle("取消", for: .normal)
+        cancel.setTitle(
+            GuardianL10n.bundleString("picker.cancel", en: "Cancel", zh: "取消"),
+            for: .normal
+        )
         cancel.titleLabel?.font = .preferredFont(forTextStyle: .body)
         cancel.addTarget(self, action: #selector(cancelSelection), for: .touchUpInside)
 
         let done = UIButton(type: .system)
-        done.setTitle("完成", for: .normal)
+        done.setTitle(
+            GuardianL10n.bundleString("picker.done", en: "Done", zh: "完成"),
+            for: .normal
+        )
         done.titleLabel?.font = .preferredFont(forTextStyle: .headline)
         done.addTarget(self, action: #selector(confirmSelection), for: .touchUpInside)
 
@@ -519,5 +609,165 @@ private final class GuardianTimePickerViewController: UIViewController {
         let completion = onFinish
         onFinish = nil
         completion?(date)
+    }
+}
+
+struct GuardianLayoutRect: Equatable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+
+    init(_ rect: CGRect) {
+        x = rect.origin.x.isFinite ? Double(rect.origin.x) : 0
+        y = rect.origin.y.isFinite ? Double(rect.origin.y) : 0
+        width = rect.size.width.isFinite ? max(0, Double(rect.size.width)) : 0
+        height = rect.size.height.isFinite ? max(0, Double(rect.size.height)) : 0
+    }
+
+    func toDictionary() -> [String: Any] {
+        ["x": x, "y": y, "width": width, "height": height]
+    }
+}
+
+struct GuardianLayoutInsets: Equatable {
+    let top: Double
+    let right: Double
+    let bottom: Double
+    let left: Double
+
+    init(_ insets: UIEdgeInsets) {
+        top = insets.top.isFinite ? max(0, Double(insets.top)) : 0
+        right = insets.right.isFinite ? max(0, Double(insets.right)) : 0
+        bottom = insets.bottom.isFinite ? max(0, Double(insets.bottom)) : 0
+        left = insets.left.isFinite ? max(0, Double(insets.left)) : 0
+    }
+
+    func toDictionary() -> [String: Any] {
+        ["top": top, "right": right, "bottom": bottom, "left": left]
+    }
+}
+
+struct GuardianLayoutSnapshot: Equatable {
+    let width: Double
+    let height: Double
+    let horizontalSizeClass: String
+    let verticalSizeClass: String
+    let safeAreaInsets: GuardianLayoutInsets
+    let divisionRegions: [GuardianLayoutRect]
+    let occlusionRegions: [GuardianLayoutRect]
+
+    static let empty = GuardianLayoutSnapshot(
+        width: 0,
+        height: 0,
+        horizontalSizeClass: "unspecified",
+        verticalSizeClass: "unspecified",
+        safeAreaInsets: GuardianLayoutInsets(.zero),
+        divisionRegions: [],
+        occlusionRegions: []
+    )
+
+    func toDictionary() -> [String: Any] {
+        [
+            "width": width,
+            "height": height,
+            "horizontalSizeClass": horizontalSizeClass,
+            "verticalSizeClass": verticalSizeClass,
+            "safeAreaInsets": safeAreaInsets.toDictionary(),
+            "divisionRegions": divisionRegions.map { $0.toDictionary() },
+            "occlusionRegions": occlusionRegions.map { $0.toDictionary() }
+        ]
+    }
+}
+
+final class GuardianLayoutMetricsCenter {
+    static let shared = GuardianLayoutMetricsCenter()
+    private(set) var current: GuardianLayoutSnapshot = .empty
+    var onUpdate: ((GuardianLayoutSnapshot) -> Void)?
+    private weak var observerView: GuardianLayoutMetricsObserverView?
+
+    private init() {}
+
+    func attach(to hostView: UIView) {
+        assert(Thread.isMainThread)
+        if let existing = observerView, existing.superview === hostView {
+            refresh(from: existing)
+            return
+        }
+        observerView?.removeFromSuperview()
+        let observer = GuardianLayoutMetricsObserverView(frame: hostView.bounds)
+        observer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        observer.isUserInteractionEnabled = false
+        observer.backgroundColor = .clear
+        observer.isAccessibilityElement = false
+        observer.accessibilityElementsHidden = true
+        hostView.addSubview(observer)
+        observerView = observer
+        refresh(from: observer)
+    }
+
+    func refresh(from view: UIView) {
+        assert(Thread.isMainThread)
+        let target = observerView?.superview === view ? observerView! : view
+        let snapshot = Self.snapshot(for: target)
+        guard snapshot != current else { return }
+        current = snapshot
+        onUpdate?(snapshot)
+    }
+
+    private static func sizeClassLabel(_ value: UIUserInterfaceSizeClass) -> String {
+        switch value {
+        case .compact: return "compact"
+        case .regular: return "regular"
+        case .unspecified: return "unspecified"
+        @unknown default: return "unspecified"
+        }
+    }
+
+    private static func snapshot(for view: UIView) -> GuardianLayoutSnapshot {
+        let bounds = view.bounds
+        var divisions: [GuardianLayoutRect] = []
+        var occlusions: [GuardianLayoutRect] = []
+        if #available(iOS 27.1, *) {
+            // Querying reservedRegions inside layoutSubviews registers automatic observation
+            // so UIKit re-lays out whenever the iPhone Duo folds, unfolds, or changes pose.
+            divisions = view.reservedRegions(kind: .division)
+                .filter { $0.isActive && !$0.frame.isEmpty }
+                .map { GuardianLayoutRect($0.frame) }
+            occlusions = view.reservedRegions(kind: .occlusion)
+                .filter { $0.isActive && !$0.frame.isEmpty }
+                .map { GuardianLayoutRect($0.frame) }
+        }
+        return GuardianLayoutSnapshot(
+            width: bounds.width.isFinite ? max(0, Double(bounds.width)) : 0,
+            height: bounds.height.isFinite ? max(0, Double(bounds.height)) : 0,
+            horizontalSizeClass: sizeClassLabel(view.traitCollection.horizontalSizeClass),
+            verticalSizeClass: sizeClassLabel(view.traitCollection.verticalSizeClass),
+            safeAreaInsets: GuardianLayoutInsets(view.safeAreaInsets),
+            divisionRegions: divisions,
+            occlusionRegions: occlusions
+        )
+    }
+}
+
+private final class GuardianLayoutMetricsObserverView: UIView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        GuardianLayoutMetricsCenter.shared.refresh(from: self)
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        GuardianLayoutMetricsCenter.shared.refresh(from: self)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        GuardianLayoutMetricsCenter.shared.refresh(from: self)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        GuardianLayoutMetricsCenter.shared.refresh(from: self)
     }
 }

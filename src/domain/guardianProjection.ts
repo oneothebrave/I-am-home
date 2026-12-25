@@ -1,3 +1,4 @@
+import { strings } from '../i18n';
 import type { GuardianEvent, GuardianIncident } from './types';
 
 const riskTypes = new Set(['LONG_STAY', 'LOW_BATTERY', 'LOCATION_LOST', 'NO_MOTION_FOR_LONG_TIME']);
@@ -35,7 +36,8 @@ export function projectGuardianEvents(input: GuardianEvent[], now = Date.now()) 
   let incidentEvidence: GuardianEvent[] = [];
   let lastSafeEvent: GuardianEvent | undefined;
   let batteryLevel: number | undefined;
-  let locationLabel = '位置未知';
+  const s = strings().riskEngine;
+  let locationLabel = s.locationUnknown;
 
   for (const event of events) {
     const time = Date.parse(event.timestamp);
@@ -45,8 +47,8 @@ export function projectGuardianEvents(input: GuardianEvent[], now = Date.now()) 
     if (event.batteryLevel !== undefined && event.batteryLevel >= 0 && event.batteryLevel <= 100)
       batteryLevel = event.batteryLevel;
     if (event.locationLabel) locationLabel = event.locationLabel;
-    else if (event.type === 'RETURN_HOME') locationLabel = '家附近';
-    else if (event.location) locationLabel = '守护地点外';
+    else if (event.type === 'RETURN_HOME') locationLabel = s.nearHome;
+    else if (event.location) locationLabel = s.outsidePlaces;
 
     if (safetyTypes.has(event.type)) lastSafeEvent = event;
     if (event.type === 'USER_CONFIRMED_SAFE') {
@@ -58,7 +60,7 @@ export function projectGuardianEvents(input: GuardianEvent[], now = Date.now()) 
       if (!incident || (event.type === 'SOS_SENT' && incident.kind !== 'sos')) {
         incidentEvidence = [];
         incident = {
-          id: event.incidentId ?? event.id,
+          id: event.type === 'SOS_SENT' ? event.id : (event.incidentId ?? event.id),
           trigger: event,
           kind: event.type === 'SOS_SENT' ? 'sos' : 'passive',
           severity: 'attention',
@@ -137,7 +139,7 @@ export function projectGuardianEvents(input: GuardianEvent[], now = Date.now()) 
       const before = incident.risks.length;
       incident.risks = incident.risks.filter((risk) => !resolved.has(risk.type));
       if (incident.risks.length !== before) incidentEvidence.push(event);
-      if (!incident.risks.length && riskTypes.has(incident.trigger.type)) incident = undefined;
+      if (before > 0 && !incident.risks.length && incident.kind === 'passive') incident = undefined;
       if (!incident) incidentEvidence = [];
     }
   }

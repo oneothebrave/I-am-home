@@ -1,0 +1,8 @@
+"app.display_name" = "I Am Home";
+"picker.cancel" = "Cancel";
+"picker.done" = "Done";
+"picker.open_failed" = "Unable to open time picker.";
+"picker.read_failed" = "Unable to read selected time.";
+"storage.invalid_check_request" = "Invalid local storage verification request.";
+"storage.integrity_error" = "Local storage files are missing, corrupted, or inconsistent. Read or save could not be confirmed.";
+"storage.protection_error" = "Device data protection check did not complete. Unlock your iPhone and try again.";

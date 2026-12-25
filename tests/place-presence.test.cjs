@@ -74,3 +74,12 @@ test('overlapping fences keep an already confirmed place and ignore configuratio
   assert.deepEqual(resolve(input, [farm, home], undefined, now), first);
   assert.ok(Number.isFinite(distanceMeters({ latitude: 90, longitude: 180 }, { latitude: -90, longitude: 0 })));
 });
+
+test('single jump sample after prior anchor slides past 120s still requires 15s two-sample confirmation', () => {
+  const priorInside = gps(0, -125);
+  const jumpOutside = gps(250, -20);
+  assert.equal(check([priorInside, jumpOutside]).state, 'nearby');
+  assert.equal(check([priorInside, jumpOutside, gps(260, -10)]).state, 'nearby');
+  assert.equal(check([priorInside, jumpOutside, gps(260, -5)]).state, 'outside');
+  assert.equal(check([priorInside, gps(0, -5)]).state, 'inside');
+});

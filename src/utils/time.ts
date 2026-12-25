@@ -1,3 +1,5 @@
+import { strings } from '../i18n';
+
 export function formatClockTime(value: string | number | Date = Date.now()) {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return '--:--';
@@ -5,9 +7,10 @@ export function formatClockTime(value: string | number | Date = Date.now()) {
 }
 
 export function formatEventTime(value: string, now = Date.now()) {
+  const s = strings().time;
   const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return '时间未知';
+  if (!Number.isFinite(date.getTime())) return s.unknown;
   const day = date.toDateString() === new Date(now).toDateString()
-    ? '今天' : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    ? s.today : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   return `${day} ${formatClockTime(date)}`;
 }

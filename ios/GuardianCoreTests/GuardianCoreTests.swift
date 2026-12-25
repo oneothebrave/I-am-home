@@ -282,6 +282,8 @@ final class GuardianCoreTests: XCTestCase {
     }
 
     func testPreparedMessageUsesNamedPlaceAndCoordinates() throws {
+        GuardianL10n.testLanguageOverride = "zh"
+        defer { GuardianL10n.testLanguageOverride = nil }
         let point = location(latitude: 30.12345, accuracy: 9, time: Date())
         let event = GuardianEvent(
             type: .noMotionForLongTime,
@@ -496,7 +498,7 @@ final class GuardianCoreTests: XCTestCase {
             source: "motion"
         )
         let contact = try GuardianNotificationContact(dictionary: [
-            "id": "family-1", "name": "小林", "phone": "+8618768106491", "priority": 1
+            "id": "family-1", "name": "小林", "phone": "+8613800000001", "priority": 1
         ])
         try store.setNotificationContacts([contact])
         let messages = GuardianCriticalMessageOperation.prepare(
@@ -513,7 +515,7 @@ final class GuardianCoreTests: XCTestCase {
         XCTAssertEqual(restored.notificationContacts, [contact])
         XCTAssertEqual(restored.criticalMessageOperations, messages)
         XCTAssertEqual(restored.criticalMessageOperations.first?.status, .prepared)
-        XCTAssertEqual(restored.criticalMessageOperations.first?.phoneNumber, "+8618768106491")
+        XCTAssertEqual(restored.criticalMessageOperations.first?.phoneNumber, "+8613800000001")
         XCTAssertEqual(restored.criticalMessageOperations.first?.shortcutAttemptPending, false)
         XCTAssertNil(restored.criticalMessageOperations.first?.shortcutAttemptedAt)
         XCTAssertNil(restored.criticalMessageOperations.first?.shortcutOpenSucceeded)
@@ -856,6 +858,8 @@ final class GuardianCoreTests: XCTestCase {
     }
 
     func testRiskEventsAndRecipientsAreAtomicAndDeduplicateAcrossReload() throws {
+        GuardianL10n.testLanguageOverride = "zh"
+        defer { GuardianL10n.testLanguageOverride = nil }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("state.json")
@@ -889,6 +893,8 @@ final class GuardianCoreTests: XCTestCase {
     }
 
     func testModeChangeCancelsTestOperationsAndRestartsDetectors() throws {
+        GuardianL10n.testLanguageOverride = "zh"
+        defer { GuardianL10n.testLanguageOverride = nil }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try GuardianEventStore(fileURL: directory.appendingPathComponent("state.json"))
@@ -1109,5 +1115,216 @@ final class GuardianCoreTests: XCTestCase {
         XCTAssertNil(state.locationReason)
         XCTAssertTrue(state.evaluate(riskCheck(86_469), policy: policy).isEmpty)
         XCTAssertEqual(state.evaluate(riskCheck(86_470), policy: policy), [.locationLost(.locationStale)])
+    }
+
+    func testSameSecondBlockerAndClockRollbackDoNotFalselyResolveLocationRisk() {
+        var capabilities = GuardianRiskState()
+        let policy = GuardianMonitoringPolicy()
+        _ = capabilities.evaluate(riskCheck(0, blocker: .backgroundRefreshDisabled, fix: 0), policy: policy)
+        // Within 120 seconds of a same-second fix, clearing the blocker without a newer fix must not resolve.
+        XCTAssertTrue(capabilities.evaluate(riskCheck(60), policy: policy).isEmpty)
+        XCTAssertNotNil(capabilities.locationReason)
+        // Rolling the clock back to the exact timestamp of the old fix must not resolve the active alert.
+        XCTAssertTrue(capabilities.evaluate(riskCheck(0), policy: policy).isEmpty)
+        XCTAssertNotNil(capabilities.locationReason)
+        XCTAssertEqual(capabilities.evaluate(riskCheck(1, fix: 1), policy: policy), [.locationRestored])
+    }
+
+    func testWindowEndAndRegionPresencePreserveActiveRisksAndTrustedLocationTimestamp() throws {
+        var inactivity = GuardianInactivityState()
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        inactivity.observeTrustedLocation(outsideHome: true, at: t0)
+        XCTAssertEqual(inactivity.lastTrustedLocationAt, t0)
+        inactivity.observeRegionPresence(outsideHome: false, at: t0.addingTimeInterval(30))
+        XCTAssertEqual(inactivity.homePresence, .home)
+        XCTAssertEqual(inactivity.lastTrustedLocationAt, t0)
+
+        var riskState = GuardianRiskState()
+        let policy = GuardianMonitoringPolicy(locationLostThresholdMinutes: 1)
+        _ = riskState.evaluate(riskCheck(0), policy: policy)
+        XCTAssertEqual(riskState.evaluate(riskCheck(60), policy: policy), [.locationLost(.locationStale)])
+        // Leaving the active window without a fresh GPS fix must not emit locationRestored.
+        XCTAssertTrue(riskState.evaluate(riskCheck(61, expected: false), policy: policy).isEmpty)
+        XCTAssertEqual(riskState.locationReason, .locationStale)
+        // A fresh trusted GPS fix resolves it even outside the active window.
+        XCTAssertEqual(riskState.evaluate(riskCheck(62, expected: false, fix: 62), policy: policy), [.locationRestored])
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try GuardianEventStore(fileURL: directory.appendingPathComponent("state.json"))
+        let contact = try GuardianNotificationContact(dictionary: [
+            "id": "family", "name": "家人", "phone": "+8613800000000", "priority": 1
+        ])
+        try store.setNotificationContacts([contact])
+        var active = GuardianInactivityState()
+        active.leaveHome(at: t0)
+        XCTAssertTrue(active.evaluate(at: t0.addingTimeInterval(60), thresholdMinutes: 1))
+        let alert = GuardianEvent(type: .noMotionForLongTime, title: "风险", description: "测试",
+                                  timestamp: t0.addingTimeInterval(60), source: "motion")
+        try store.append(alert, updatingInactivity: active, criticalMessages:
+            GuardianCriticalMessageOperation.prepare(for: alert, contacts: [contact], thresholdMinutes: 1))
+        var suspended = active
+        suspended.suspendAwayTracking()
+        try store.setInactivity(suspended)
+        XCTAssertTrue(store.hasUnresolvedInactivityIncident)
+        XCTAssertNotEqual(store.criticalMessageOperations.first?.status, .cancelled)
+        try store.configure(enabled: false, geofences: [], userPaused: true)
+        XCTAssertEqual(store.criticalMessageOperations.first?.status, .cancelled)
+        XCTAssertEqual(store.criticalMessageOperations.first?.lastErrorCode, "guardianPaused")
+    }
+
+    func testStoreReconcileClockAlsoReconcilesFutureRiskTimestamps() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("state.json")
+        let store = try GuardianEventStore(fileURL: url)
+        let now = Date()
+        let future = now.addingTimeInterval(3600)
+        let futureCheck = GuardianRiskCheck(date: future, enabled: true, homePresence: .away,
+                                            expectsLocation: true, locationBlocker: nil,
+                                            batteryLevel: 80, isCharging: false, trustedLocationAt: future)
+        _ = try store.evaluateRisks(futureCheck, detectionContext: "foreground")
+        XCTAssertNotNil(store.riskState.lastTrustedLocationAt)
+        XCTAssertTrue(try store.reconcileClock(at: now))
+        XCTAssertNil(store.riskState.lastTrustedLocationAt)
+        XCTAssertEqual(store.riskState.lastCheckAt, now)
+    }
+
+    func testSafeErrorSummaryOmitsFilePathsAndValidatesContactPriorityAndDigits() throws {
+        GuardianL10n.testLanguageOverride = "zh"
+        defer { GuardianL10n.testLanguageOverride = nil }
+        let leaky = NSError(
+            domain: NSCocoaErrorDomain,
+            code: NSFileReadNoPermissionError,
+            userInfo: [
+                NSFilePathErrorKey: "/private/var/mobile/Containers/Data/Application/SECRET/state-v1.json",
+                NSLocalizedDescriptionKey: "Cannot read /private/var/mobile/SECRET/state-v1.json"
+            ]
+        )
+        let summary = GuardianCoreError.safeSummary(for: leaky)
+        XCTAssertFalse(summary.contains("SECRET"))
+        XCTAssertFalse(summary.contains("/private"))
+        XCTAssertTrue(summary.contains(NSCocoaErrorDomain))
+        XCTAssertEqual(
+            GuardianCoreError.safeSummary(for: GuardianCoreError.missingPreciseLocation),
+            "请在系统设置中为此 App 开启精确位置。"
+        )
+        for badPriority in [NSNumber(value: true), NSNumber(value: 1.5)] {
+            XCTAssertThrowsError(try GuardianNotificationContact(dictionary: [
+                "id": "family", "name": "家人", "phone": "+8613800000001", "priority": badPriority
+            ]))
+        }
+        XCTAssertThrowsError(try GuardianNotificationContact(dictionary: [
+            "id": "family", "name": "家人", "phone": "１３８０００００００１", "priority": 1
+        ]))
+    }
+
+    func testCriticalMessagingGatewayRejectsTestOperationsAndDisabledBuilds() async throws {
+        GuardianL10n.testLanguageOverride = "zh"
+        defer { GuardianL10n.testLanguageOverride = nil }
+        guard #available(iOS 18.2, *) else { return }
+        let gateway = GuardianCriticalMessagingGateway()
+        var testOp = GuardianCriticalMessageOperation(
+            id: "test:family",
+            eventId: "test",
+            contactId: "family",
+            contactName: "家人",
+            phoneNumber: "+8613800000001",
+            messageText: "测试",
+            createdAt: Date()
+        )
+        testOp.isTest = true
+        do {
+            _ = try await gateway.send(testOp)
+            XCTFail("Test operation must be blocked at gateway entry")
+        } catch let error as GuardianCoreError {
+            XCTAssertTrue(error.errorDescription?.contains("测试") == true)
+        }
+        testOp.isTest = false
+        do {
+            _ = try await gateway.send(testOp)
+            XCTFail("Disabled build must be blocked at gateway entry")
+        } catch let error as GuardianCoreError {
+            XCTAssertTrue(error.errorDescription?.contains("尚未启用") == true)
+        }
+    }
+
+    func testActiveWindowHandlesSpringForwardDSTGap() throws {
+        var nyCalendar = Calendar(identifier: .gregorian)
+        nyCalendar.timeZone = TimeZone(identifier: "America/New_York")!
+        let window = try GuardianActiveWindow(startTime: "02:30", endTime: "18:00")
+        let springForwardAfternoon = nyCalendar.date(from: DateComponents(
+            timeZone: nyCalendar.timeZone,
+            year: 2026,
+            month: 3,
+            day: 8,
+            hour: 10,
+            minute: 0
+        ))!
+        XCTAssertTrue(window.contains(springForwardAfternoon, calendar: nyCalendar))
+        let periodStart = try XCTUnwrap(window.periodStart(containing: springForwardAfternoon, calendar: nyCalendar))
+        let startComponents = nyCalendar.dateComponents([.hour, .minute], from: periodStart)
+        XCTAssertEqual(startComponents.hour, 3)
+        XCTAssertEqual(startComponents.minute, 0)
+        let boundary = try XCTUnwrap(window.nextBoundary(after: springForwardAfternoon, calendar: nyCalendar))
+        XCTAssertEqual(nyCalendar.component(.hour, from: boundary), 18)
+    }
+
+    func testEnglishNativeLocalizationForErrorsMessagesAndRiskReasons() throws {
+        GuardianL10n.testLanguageOverride = "en"
+        defer { GuardianL10n.testLanguageOverride = nil }
+        XCTAssertEqual(GuardianL10n.appLanguage, "en")
+        XCTAssertEqual(
+            GuardianCoreError.safeSummary(for: GuardianCoreError.missingPreciseLocation),
+            "Please enable Precise Location for this app in Settings."
+        )
+        let contact = try GuardianNotificationContact(dictionary: [
+            "id": "family", "name": "Alex", "phone": "+14155550101", "priority": 1
+        ])
+        let point = location(latitude: 37.77491, accuracy: 8, time: Date())
+        let event = GuardianEvent(
+            type: .noMotionForLongTime,
+            title: "Test alert",
+            description: "Test alert",
+            timestamp: point.timestamp,
+            source: "motion",
+            location: point,
+            locationLabel: "Orchard",
+            isTest: true
+        )
+        let prepared = try XCTUnwrap(GuardianCriticalMessageOperation.prepare(
+            for: event,
+            contacts: [contact],
+            thresholdMinutes: 5
+        ).first)
+        XCTAssertTrue(prepared.messageText.hasPrefix("[I Am Home · Test, Not a Real Alert]"))
+        XCTAssertTrue(prepared.messageText.contains("Location: Orchard"))
+        XCTAssertTrue(prepared.messageText.contains("No significant movement was detected away from home for about 5 minutes."))
+        XCTAssertEqual(
+            GuardianLocationRiskReason.locationServicesDisabled.explanation,
+            "System Location Services are turned off; trusted location cannot be updated."
+        )
+    }
+
+    func testGuardianL10nLocaleResolutionAndStrings() {
+        GuardianL10n.testLanguageOverride = "en"
+        XCTAssertEqual(GuardianL10n.appLanguage, "en")
+        XCTAssertFalse(GuardianL10n.isChinese)
+        XCTAssertEqual(GuardianL10n.text(en: "I Am Home", zh: "到家了么"), "I Am Home")
+        XCTAssertEqual(GuardianL10n.format(en: "%d min", zh: "%d 分钟", 15), "15 min")
+        XCTAssertEqual(GuardianL10n.bundleString("app.display_name", en: "I Am Home", zh: "到家了么"), "I Am Home")
+
+        GuardianL10n.testLanguageOverride = "fr-FR"
+        XCTAssertEqual(GuardianL10n.appLanguage, "en")
+        XCTAssertFalse(GuardianL10n.isChinese)
+
+        GuardianL10n.testLanguageOverride = "zh-Hans"
+        XCTAssertEqual(GuardianL10n.appLanguage, "zh")
+        XCTAssertTrue(GuardianL10n.isChinese)
+        XCTAssertEqual(GuardianL10n.text(en: "I Am Home", zh: "到家了么"), "到家了么")
+        XCTAssertEqual(GuardianL10n.format(en: "%d min", zh: "%d 分钟", 15), "15 分钟")
+        XCTAssertEqual(GuardianL10n.bundleString("app.display_name", en: "I Am Home", zh: "到家了么"), "到家了么")
+
+        GuardianL10n.testLanguageOverride = nil
     }
 }

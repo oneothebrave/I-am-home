@@ -1,4 +1,5 @@
 import { isRecord, isTimestamp } from '../domain/validation';
+import { strings } from '../i18n';
 
 export type CriticalMessagingRecipient = {
   id: string;
@@ -108,7 +109,7 @@ export function parseCriticalMessagingPreparation(
     !isRecord(value.policy) ||
     !Array.isArray(value.operations)
   )
-    throw new Error('短信准备状态格式无效。');
+    throw new Error(strings().native.criticalMessaging.invalidPreparation);
 
   const recipients = value.recipients.map((recipient) => {
     if (
@@ -119,7 +120,7 @@ export function parseCriticalMessagingPreparation(
       typeof recipient.priority !== 'number' ||
       !Number.isInteger(recipient.priority)
     )
-      throw new Error('短信收件人状态格式无效。');
+      throw new Error(strings().native.criticalMessaging.invalidRecipient);
     return recipient as CriticalMessagingRecipient;
   });
 
@@ -133,7 +134,7 @@ export function parseCriticalMessagingPreparation(
       ) ||
       !isTimestamp(authorization.checkedAt)
     )
-      throw new Error('关键短信授权状态格式无效。');
+      throw new Error(strings().native.criticalMessaging.invalidAuthorization);
     return authorization as CriticalMessagingAuthorization;
   });
 
@@ -150,7 +151,7 @@ export function parseCriticalMessagingPreparation(
     typeof policy.cooldownMinutes !== 'number' ||
     !Number.isInteger(policy.cooldownMinutes)
   )
-    throw new Error('关键短信发送策略格式无效。');
+    throw new Error(strings().native.criticalMessaging.invalidPolicy);
 
   const operations = value.operations.map((operation) => {
     if (
@@ -198,7 +199,7 @@ export function parseCriticalMessagingPreparation(
       (operation.detectionContext !== undefined &&
         !['restoration', 'background', 'foreground'].includes(String(operation.detectionContext)))
     )
-      throw new Error('短信待发送操作格式无效。');
+      throw new Error(strings().native.criticalMessaging.invalidOperation);
     return operation as CriticalMessageOperation;
   });
 
@@ -213,4 +214,59 @@ export function parseCriticalMessagingPreparation(
     policy: policy as CriticalMessagingPolicy,
     operations,
   };
+}
+
+const operationStatusRank: Record<CriticalMessageOperation['status'], number> = {
+  accepted: 7,
+  sending: 6,
+  retryScheduled: 5,
+  failed: 4,
+  prepared: 3,
+  restricted: 2,
+  expired: 1,
+  cancelled: 0,
+};
+
+export function selectLatestEventCriticalMessageOperations(
+  preparation: CriticalMessagingPreparation | undefined,
+): CriticalMessageOperation[] {
+  const operations = preparation?.operations ?? [];
+  if (operations.length === 0) return [];
+  let latestEventId = operations[operations.length - 1].eventId;
+  let latestCreatedAt = Date.parse(operations[operations.length - 1].createdAt);
+  for (let index = 0; index < operations.length; index++) {
+    const createdAt = Date.parse(operations[index].createdAt);
+    if (
+      Number.isFinite(createdAt) &&
+      (!Number.isFinite(latestCreatedAt) || createdAt >= latestCreatedAt)
+    ) {
+      latestCreatedAt = createdAt;
+      latestEventId = operations[index].eventId;
+    }
+  }
+  const priorityByContact = new Map(
+    (preparation?.recipients ?? []).map((recipient) => [recipient.id, recipient.priority]),
+  );
+  return operations
+    .map((operation, index) => ({ operation, index }))
+    .filter(({ operation }) => operation.eventId === latestEventId)
+    .sort((left, right) => {
+      const rankDiff =
+        (operationStatusRank[right.operation.status] ?? -1) -
+        (operationStatusRank[left.operation.status] ?? -1);
+      if (rankDiff !== 0) return rankDiff;
+      const attemptDiff = right.operation.attemptCount - left.operation.attemptCount;
+      if (attemptDiff !== 0) return attemptDiff;
+      const leftPriority = priorityByContact.get(left.operation.contactId) ?? Number.MAX_SAFE_INTEGER;
+      const rightPriority = priorityByContact.get(right.operation.contactId) ?? Number.MAX_SAFE_INTEGER;
+      if (leftPriority !== rightPriority) return leftPriority - rightPriority;
+      return left.index - right.index;
+    })
+    .map(({ operation }) => operation);
+}
+
+export function selectPrimaryCriticalMessageOperation(
+  preparation: CriticalMessagingPreparation | undefined,
+): CriticalMessageOperation | undefined {
+  return selectLatestEventCriticalMessageOperations(preparation)[0];
 }
