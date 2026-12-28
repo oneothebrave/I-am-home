@@ -6,12 +6,12 @@ const { parsePlist, parsePbxProject } = require('../scripts/config-parsers.cjs')
 const { createLoader } = require('./loadTs.cjs');
 
 const root = path.resolve(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const read = (rel) => fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8');
 
 function walkFiles(dir, predicate) {
   const results = [];
-  for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
-    const rel = path.join(dir, entry.name);
+  for (const entry of fs.readdirSync(path.join(root, ...dir.split('/')), { withFileTypes: true })) {
+    const rel = path.posix.join(dir, entry.name);
     if (entry.isDirectory()) results.push(...walkFiles(rel, predicate));
     else if (predicate(rel)) results.push(rel);
   }
