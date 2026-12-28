@@ -173,6 +173,7 @@ export const enMessages: I18nMessages = {
     modeStandardDryBanner:
       'Live Mode · Automatic Critical Messaging SMS is not enabled in this build.',
     retryLoadButton: 'Retry Loading Local Data',
+    retrySaveButton: 'Retry Saving Local Data',
     nativeDataUnconfirmed:
       'Local data state is not confirmed yet; monitoring sync is paused. You can retry without erasing existing data.',
     nativeDataChecking: 'Verifying local data integrity before syncing monitoring.',

@@ -65,16 +65,17 @@ test('redaction does not rely on recognizable phone or coordinate patterns', () 
   }
 });
 
-test('unknown enum values and future fields never become report free text', () => {
+test('unknown enum values, prototype keys, and future fields never become report free text', () => {
   const input = fixture('PRIVATE_SENTINEL');
   input.status.monitoringMode = 'PRIVATE_SENTINEL';
-  input.permissions.location = 'PRIVATE_SENTINEL';
-  input.events[1].source = 'PRIVATE_SENTINEL';
-  input.criticalMessaging.operations[0].status = 'PRIVATE_SENTINEL';
+  input.permissions.location = '__proto__';
+  input.events[1].source = 'constructor';
+  input.criticalMessaging.operations[0].status = 'toString';
   input.criticalMessaging.operations[0].detectionContext = 'PRIVATE_SENTINEL';
   input.newPrivateField = 'PRIVATE_SENTINEL';
   input.status.futureLocationLabel = 'PRIVATE_SENTINEL';
-  assert.doesNotMatch(buildGuardianDiagnosticReport(input), /PRIVATE_SENTINEL/);
+  const report = buildGuardianDiagnosticReport(input);
+  assert.doesNotMatch(report, /PRIVATE_SENTINEL|__proto__|constructor|toString/);
 });
 
 test('accepted and test operations retain accurate non-delivery claims', () => {

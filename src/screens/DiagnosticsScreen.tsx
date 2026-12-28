@@ -3,7 +3,7 @@ import { Share, Text, TouchableOpacity, View } from 'react-native';
 import { hasClockUncertainty } from '../domain/riskEngine';
 import type { GuardianEvent } from '../domain/types';
 import type { CurrentLocationSample } from '../domain/validation';
-import { isEnglishLocale, strings, useAppLocale } from '../i18n';
+import { isEnglishLocale, localizeBuiltInLocationLabel, strings, useAppLocale } from '../i18n';
 import type { GuardianNativeStatus, PermissionState } from '../native/GuardianNative';
 import {
   selectPrimaryCriticalMessageOperation,
@@ -141,13 +141,7 @@ function localizeDiagnosticEventText(event: GuardianEvent, english: boolean) {
   const reportLabels = strings().diagnostics.report.eventLabels;
   const title = hasCjk(event.title) ? (reportLabels[event.type] ?? event.type) : event.title;
   const detail = hasCjk(event.description) ? (reportLabels[event.type] ?? title) : event.description;
-  const locationLabel = hasCjk(event.locationLabel)
-    ? event.locationLabel === '家附近'
-      ? strings().riskEngine.nearHome
-      : event.locationLabel === '位置未知'
-        ? strings().riskEngine.locationUnknown
-        : strings().riskEngine.outsidePlaces
-    : event.locationLabel;
+  const locationLabel = localizeBuiltInLocationLabel(event.locationLabel, english);
   return { title, detail, locationLabel };
 }
 
@@ -193,6 +187,10 @@ export function guardianDiagnosticsSummary(input: GuardianDiagnosticsInput) {
   const ready =
     input.status.isGuardianOn === true &&
     input.status.isMonitoring === true &&
+    input.status.isGuardianPaused !== true &&
+    !input.status.lastError &&
+    !input.status.riskHealth?.locationReason &&
+    !input.status.riskHealth?.lowBatteryActive &&
     input.permissions?.location === 'always' &&
     input.permissions.locationAccuracy === 'full' &&
     input.permissions.backgroundRefresh === 'available' &&
@@ -619,13 +617,13 @@ export function DiagnosticsScreen({
   input: GuardianDiagnosticsInput;
   onRefresh: () => Promise<void>;
 }) {
-  useAppLocale();
+  const locale = useAppLocale();
   const s = strings().diagnostics;
   const [refreshing, setRefreshing] = useState(false);
   const [refreshResult, setRefreshResult] = useState('');
-  const recentConfirmation = useMemo(() => buildGuardianRecentConfirmation(input), [input]);
-  const todayTimeline = useMemo(() => buildGuardianTodayTimeline(input), [input]);
-  const riskTimeline = useMemo(() => buildGuardianLatestRiskTimeline(input), [input]);
+  const recentConfirmation = useMemo(() => buildGuardianRecentConfirmation(input), [input, locale]);
+  const todayTimeline = useMemo(() => buildGuardianTodayTimeline(input), [input, locale]);
+  const riskTimeline = useMemo(() => buildGuardianLatestRiskTimeline(input), [input, locale]);
   const summary = guardianDiagnosticsSummary(input);
   const summaryTone = summary.value === s.summary.readyValue
     ? 'healthy'

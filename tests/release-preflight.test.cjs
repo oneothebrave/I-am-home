@@ -53,7 +53,10 @@ test('required permission/background declarations and privacy resource membershi
 
 test('new-device demo data or a production default fails behavioral defaults verification', async () => {
   const original = createLoader({ '@react-native-async-storage/async-storage': {} });
-  const base = original('src/storage/guardianSchema.ts').createInitialStoredState(Date.now(), 'device');
+  const base = original('src/storage/guardianSchema.ts').createInitialStoredState(
+    Date.parse('2026-09-28T10:00:00Z'),
+    'device',
+  );
   for (const change of [(s) => { s.mode = 'demo'; }, (s) => { s.isGuardianOn = true; },
     (s) => { s.config.schedule.monitoringMode = 'standard'; }, (s) => { s.localEvents = [{}]; },
     (s) => { s.config.contacts = [{}]; }, (s) => { s.config.geofences = [{}]; }]) {

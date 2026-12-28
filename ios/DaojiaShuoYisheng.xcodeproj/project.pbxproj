@@ -24,6 +24,8 @@
 		C10000000000000000000002 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000002 /* Localizable.strings */; };
 		A1000000000000000000000C /* GuardianLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* GuardianLocalization.swift */; };
 		A10000000000000000000019 /* GuardianLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* GuardianLocalization.swift */; };
+		A1000000000000000000001A /* GuardianLocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* GuardianLocationService.swift */; };
+		A1000000000000000000001B /* GuardianRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* GuardianRuntime.swift */; };
 		A10000000000000000000001 /* GuardianEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* GuardianEvent.swift */; };
 		A10000000000000000000002 /* GuardianEventStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* GuardianEventStore.swift */; };
 		A10000000000000000000003 /* GuardianGeofence.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* GuardianGeofence.swift */; };
@@ -423,6 +425,8 @@
 				B10000000000000000000005 /* GuardianStorageIntegrity.swift in Sources */,
 				A10000000000000000000017 /* GuardianCriticalMessaging.swift in Sources */,
 				A10000000000000000000019 /* GuardianLocalization.swift in Sources */,
+				A1000000000000000000001A /* GuardianLocationService.swift in Sources */,
+				A1000000000000000000001B /* GuardianRuntime.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -672,7 +676,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -692,7 +696,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

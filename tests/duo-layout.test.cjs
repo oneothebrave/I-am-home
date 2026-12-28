@@ -249,6 +249,49 @@ test('OverviewScreen, PlacesScreen and MyScreen render crease-avoiding dual pane
   } finally {
     await act(async () => renderer.unmount());
   }
+
+  const flexHorizontal = resolveDuoLayout({
+    width: 890,
+    height: 626,
+    horizontalSizeClass: 'regular',
+    verticalSizeClass: 'regular',
+    safeAreaInsets: { top: 20, right: 0, bottom: 20, left: 0 },
+    divisionRegions: [{ x: 0, y: 308, width: 890, height: 10 }],
+    occlusionRegions: [],
+  });
+  await act(async () => {
+    renderer = create(
+      React.createElement(OverviewScreen, {
+        currentLocationState: 'idle',
+        geofences: seed.config.geofences,
+        guardianReady: true,
+        guardianStatus: '',
+        isGuardianOn: true,
+        layout: flexHorizontal,
+        mode: 'device',
+        now,
+        snapshot: {
+          status: 'safe',
+          headline: '状态正常',
+          detail: '最近活动正常',
+          lastSafeSignal: '刚刚',
+          locationLabel: '家的范围内',
+          events: [],
+        },
+        tone: { label: '安全', background: '#E8F5EF', foreground: '#17684A', accent: '#2E8B68' },
+      }),
+    );
+  });
+  try {
+    const topPane = renderer.root.findAllByType('View').find(
+      (node) => Array.isArray(node.props.style) && node.props.style.some((part) => part && typeof part.minHeight === 'number'),
+    );
+    assert.ok(topPane);
+    const minHeightEntry = topPane.props.style.find((part) => part && typeof part.minHeight === 'number');
+    assert.equal(minHeightEntry.minHeight, flexHorizontal.verticalSplit.topHeight - 22);
+  } finally {
+    await act(async () => renderer.unmount());
+  }
 });
 
 test('iOS native code avoids UIScreen.main.bounds and bridges iOS 27.1 reserved regions', () => {

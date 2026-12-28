@@ -51,6 +51,7 @@ const {
   buildGuardianLatestRiskTimeline,
   buildGuardianRecentConfirmation,
   buildGuardianTodayTimeline,
+  guardianDiagnosticsSummary,
 } = load('src/screens/DiagnosticsScreen.tsx');
 const { FamilyScreen } = load('src/screens/FamilyScreen.tsx');
 const { getFootprintEvents } = load('src/screens/FootprintsScreen.tsx');
@@ -754,6 +755,53 @@ test('guardian diagnostics explain background health without exposing coordinate
   assert.match(screenCopy, /已准备家人短信/);
   assert.doesNotMatch(screenCopy, /需要处理|守护运行|权限状态/);
   await act(async () => renderer.unmount());
+});
+
+test('guardianDiagnosticsSummary fails closed on paused state, native error, or active risks', () => {
+  const healthy = {
+    mode: 'device',
+    now,
+    status: {
+      isGuardianOn: true,
+      isMonitoring: true,
+      isGuardianPaused: false,
+      isInActiveWindow: true,
+      pendingEventCount: 0,
+      lastError: '',
+      riskHealth: { lowBatteryActive: false },
+    },
+    permissions: {
+      location: 'always',
+      locationAccuracy: 'full',
+      motion: 'authorized',
+      notifications: 'notDetermined',
+      backgroundRefresh: 'available',
+    },
+    geofenceSyncStatus: 'synced',
+    geofenceCount: 1,
+    currentLocationState: 'ready',
+    events: [],
+  };
+  assert.deepEqual(guardianDiagnosticsSummary(healthy), {
+    title: '守护链路已就绪',
+    value: '正常',
+  });
+  for (const statusPatch of [
+    { isGuardianPaused: true },
+    { lastError: '定位服务暂时不可用' },
+    { riskHealth: { lowBatteryActive: true } },
+    { riskHealth: { lowBatteryActive: false, locationReason: 'locationStale' } },
+    { riskHealth: { lowBatteryActive: false, locationReason: 'locationFailed' } },
+  ]) {
+    assert.deepEqual(
+      guardianDiagnosticsSummary({
+        ...healthy,
+        status: { ...healthy.status, ...statusPatch },
+      }),
+      { title: '守护链路需要检查', value: '需要检查' },
+      JSON.stringify(statusPatch),
+    );
+  }
 });
 
 test('guardian rules no longer expose a notification escalation delay', async () => {

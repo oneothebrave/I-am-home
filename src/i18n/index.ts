@@ -103,6 +103,32 @@ export function isEnglishLocale(): boolean {
   return getAppLocale() === 'en';
 }
 
+export function localizeBuiltInLocationLabel(
+  label: string | undefined,
+  english: boolean,
+): string | undefined {
+  if (!english || !label) return label;
+  const s = strings();
+  switch (label) {
+    case '家的范围内':
+      return s.placePresence.withinHomeArea;
+    case '家外':
+      return 'Away from home';
+    case '家附近':
+      return s.riskEngine.nearHome;
+    case '位置未知':
+      return s.riskEngine.locationUnknown;
+    case '守护地点外':
+      return s.riskEngine.outsidePlaces;
+    default:
+      if (label.endsWith('附近') && label.length > 2) {
+        const place = label.slice(0, -2);
+        return place === '家' ? s.riskEngine.nearHome : s.placePresence.nearPlace(place);
+      }
+      return label;
+  }
+}
+
 export function setAppLocale(locale: AppLocale | undefined): void {
   localeOverride = locale;
   for (const listener of listeners) listener();

@@ -89,10 +89,18 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
     private var restorationBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var isReceivingStandardLocations = false
     private var isReceivingMotion = false
+    private var cachedLocationServicesEnabled = true
     private(set) var isMonitoring = false
     var onEvent: ((GuardianEvent) -> Void)?
     var onError: ((Error) -> Void)?
+    var onLocationRecovered: (() -> Void)?
     var onBackgroundCheckNeeded: ((Date?) -> Void)?
+
+    static func isTransientLocationError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == kCLErrorDomain &&
+            nsError.code == CLError.Code.locationUnknown.rawValue
+    }
     var authorization: CLAuthorizationStatus { manager.authorizationStatus }
     var accuracyAuthorization: CLAccuracyAuthorization { manager.accuracyAuthorization }
 
@@ -124,6 +132,21 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
             name: UIApplication.significantTimeChangeNotification,
             object: nil
         )
+        refreshLocationServicesEnabled(reevaluateIfChanged: false)
+    }
+
+    private func refreshLocationServicesEnabled(reevaluateIfChanged: Bool = true) {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let enabled = CLLocationManager.locationServicesEnabled()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let changed = self.cachedLocationServicesEnabled != enabled
+                self.cachedLocationServicesEnabled = enabled
+                if changed && reevaluateIfChanged && self.store.enabled {
+                    self.evaluateRisks(at: Date())
+                }
+            }
+        }
     }
 
     deinit {
@@ -206,7 +229,12 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
     func setGeofences(_ geofences: [GuardianGeofence]) throws {
         try validateSupported(geofences)
         if store.monitoringPolicy.mode == .standard && !geofences.contains(where: { $0.kind == "home" }) {
-            throw GuardianCoreError.standardModeRequirementsNotMet("正式模式下不能移除唯一的“家”地点，请先切回测试模式。")
+            throw GuardianCoreError.standardModeRequirementsNotMet(
+                GuardianL10n.text(
+                    en: "Live Mode requires a Home place. Switch back to Test Mode first.",
+                    zh: "正式模式下不能移除唯一的“家”地点，请先切回测试模式。"
+                )
+            )
         }
         try store.configure(enabled: store.enabled, geofences: geofences)
         geofencesById = Dictionary(uniqueKeysWithValues: geofences.map { ($0.id, $0) })
@@ -666,6 +694,9 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
         restorationInProgress = false
         restorationLocationPending = false
         endRestorationBackgroundTask()
+        if success && isMonitoring && store.riskState.locationReason == nil {
+            onLocationRecovered?()
+        }
         let observers = restorationObservers
         restorationObservers = []
         observers.forEach { $0(success) }
@@ -841,18 +872,19 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
         evaluateRisks(at: Date())
     }
 
+    @discardableResult
     private func evaluateRisks(at date: Date, trustedLocationAt: Date? = nil,
-                               locationFailed: Bool = false, deferLocation: Bool = false) {
-        guard store.enabled else { return }
+                               locationFailed: Bool = false, deferLocation: Bool = false) -> Bool {
+        guard store.enabled else { return true }
         let blocker: GuardianLocationRiskReason?
-        if !CLLocationManager.locationServicesEnabled() { blocker = .locationServicesDisabled }
+        if !cachedLocationServicesEnabled { blocker = .locationServicesDisabled }
         else if authorization != .authorizedAlways { blocker = .locationPermissionDisabled }
         else if accuracyAuthorization != .fullAccuracy { blocker = .preciseLocationDisabled }
         else if UIApplication.shared.backgroundRefreshStatus != .available { blocker = .backgroundRefreshDisabled }
         else { blocker = nil }
         // Let a restore's fresh-fix attempt finish before judging an old GPS timestamp.
         if (deferLocation || restorationLocationPending) && blocker == nil &&
-            trustedLocationAt == nil && !locationFailed { return }
+            trustedLocationAt == nil && !locationFailed { return true }
         let level = UIDevice.current.batteryLevel
         let battery = level.isFinite && (0...1).contains(level) ? Int((level * 100).rounded()) : nil
         let charging: Bool?
@@ -873,7 +905,11 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
             let events = try store.evaluateRisks(check, detectionContext: context)
             events.forEach { onEvent?($0) }
             scheduleBackgroundCheck(after: date)
-        } catch { onError?(error) }
+            return true
+        } catch {
+            onError?(error)
+            return false
+        }
     }
 
     private func guardianPlaceName(for location: CLLocation) -> String? {
@@ -949,6 +985,7 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        refreshLocationServicesEnabled(reevaluateIfChanged: true)
         if locationRequest != nil && authorization != .authorizedWhenInUse && authorization != .authorizedAlways {
             finishOneShotLocation(.failure(GuardianCoreError.missingPermissions))
         }
@@ -982,7 +1019,7 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
         let wasExplicitRequest = locationRequest != nil
         if oneShotLocationPending { finishOneShotLocation(.failure(error)) }
         evaluateRisks(at: Date(), locationFailed: true)
-        if wasExplicitRequest { return }
+        if wasExplicitRequest || Self.isTransientLocationError(error) { return }
         onError?(error)
     }
 
@@ -1050,9 +1087,11 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard reconcileClock(at: Date()) else { return }
         let accepted = locations.filter { GuardianLocationPolicy.accepts($0) }
+        var recoveredWithoutError = false
         if isMonitoring {
             for location in accepted.sorted(by: { $0.timestamp < $1.timestamp }) {
                 guard previousLocation.map({ location.timestamp > $0.timestamp }) ?? true else { continue }
+                var fixSucceeded = true
                 let assessment = GuardianLocationPolicy.movementAssessment(
                     from: movementAnchor,
                     to: location
@@ -1062,7 +1101,7 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
                     (movementAnchor!.horizontalAccuracy > 25 && location.horizontalAccuracy <= 15) {
                     movementAnchor = location
                     do { try store.setMovementAnchor(GuardianMovementAnchor(location)) }
-                    catch { onError?(error) }
+                    catch { fixSucceeded = false; onError?(error) }
                 }
                 previousLocation = location
                 if let outsideHome = homePosition(for: location) {
@@ -1071,7 +1110,9 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
                 }
                 // Apply the fix and home/away result together before judging either risk.
                 // Geofence callbacks never renew the trusted GPS timestamp.
-                evaluateRisks(at: Date(), trustedLocationAt: location.timestamp)
+                if !evaluateRisks(at: Date(), trustedLocationAt: location.timestamp) {
+                    fixSucceeded = false
+                }
                 if let assessment, assessment.indicatesMovement {
                     _ = observeMovement(
                         at: location.timestamp,
@@ -1097,6 +1138,9 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
                 )
                 onEvent?(event)
                 evaluateInactivity(at: Date())
+                if fixSucceeded && store.riskState.locationReason == nil {
+                    recoveredWithoutError = true
+                }
             }
         }
         if oneShotLocationPending {
@@ -1105,10 +1149,16 @@ final class GuardianLocationService: NSObject, CLLocationManagerDelegate {
                     ? $0.timestamp > $1.timestamp
                     : $0.horizontalAccuracy < $1.horizontalAccuracy
             }.first
+            if best != nil && store.riskState.locationReason == nil {
+                recoveredWithoutError = true
+            }
             finishOneShotLocation(
                 best.map { .success($0) }
                     ?? .failure(GuardianCoreError.invalidLocationSample)
             )
+        }
+        if recoveredWithoutError {
+            onLocationRecovered?()
         }
     }
 

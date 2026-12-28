@@ -18,8 +18,14 @@ const button = (renderer, label) => {
 const press = async (fixture, label) => {
   await act(async () => { button(fixture.renderer, label).props.onPress(); });
 };
+const FIXED_NOW = new Date(2026, 8, 28, 12, 0, 0).getTime();
 async function fixture(options = {}) {
-  const now = Date.now();
+  const getNow = options.clock ?? (() => options.now ?? FIXED_NOW);
+  const previousDateNow = Date.now;
+  Date.now = getNow;
+  let renderer;
+  try {
+  const now = getNow();
   const baseLoad = createLoader();
   const { createInitialStoredState } = baseLoad('src/storage/guardianSchema.ts');
   const initial = { ...createInitialStoredState(now), mode: 'device', isGuardianOn: false, isGuardianPaused: true };
@@ -29,7 +35,7 @@ async function fixture(options = {}) {
   let failClear = Boolean(options.failClear);
   let nativeDeletionPending = Boolean(options.nativeDeletionPending);
   let statusFailures = options.statusFailures ?? 0;
-  const calls = [], alerts = [], lifecycle = new Set();
+  const calls = [], alerts = [], lifecycle = new Set(), emitterListeners = new Map();
   const permissions = {
     location: options.denied ? 'denied' : 'always', locationAccuracy: 'full',
     motion: 'authorized', notifications: 'notDetermined', backgroundRefresh: options.backgroundRefresh ?? 'available',
@@ -62,11 +68,14 @@ async function fixture(options = {}) {
       calls.push(['location']);
       if (options.locationGate) return options.locationGate.promise;
       if (options.locationFailure) throw Error('定位超时');
-      return { latitude: 30, longitude: 120, accuracy: 8, timestamp: new Date().toISOString() };
+      return { latitude: 30, longitude: 120, accuracy: 8, timestamp: new Date(getNow()).toISOString() };
     },
     async getPendingEvents() { calls.push(['events']); return []; },
     async acknowledgeEvents(ids) { calls.push(['ack', ids]); },
-    async setGeofences(value) { calls.push(['fences', value]); },
+    async setGeofences(value) {
+      calls.push(['fences', value]);
+      if (options.fencesWrite) return options.fencesWrite(value);
+    },
     async setMonitoringPolicy(value) { calls.push(['policy', value]); },
     async setNotificationContacts(value) { calls.push(['contacts', value]); },
     async getCriticalMessagingPreparation() { return preparation; },
@@ -104,7 +113,13 @@ async function fixture(options = {}) {
       Image: 'Image', SafeAreaView: 'SafeAreaView', ScrollView: 'ScrollView', StatusBar: 'StatusBar',
       StyleSheet: { create: (value) => value }, Platform: { OS: 'ios' },
       NativeModules: { GuardianNative: native },
-      NativeEventEmitter: class { addListener() { return { remove() {} }; } },
+      NativeEventEmitter: class {
+        addListener(name, listener) {
+          if (!emitterListeners.has(name)) emitterListeners.set(name, new Set());
+          emitterListeners.get(name).add(listener);
+          return { remove() { emitterListeners.get(name)?.delete(listener); } };
+        }
+      },
       Alert: { alert(...args) { alerts.push(args); } },
       AppState: { addEventListener(name, listener) {
         lifecycle.add(listener); return { remove() { lifecycle.delete(listener); } };
@@ -112,14 +127,25 @@ async function fixture(options = {}) {
       Linking: { async openSettings() {} }, Share: { async share() {} },
     },
   });
-  let renderer;
   await act(async () => { renderer = create(React.createElement(load('App.tsx').default)); });
   return {
     renderer, calls, alerts, permissions, native,
     saved: () => JSON.parse(stored),
+    async emitNative(name, payload) {
+      await act(async () => {
+        for (const listener of emitterListeners.get(name) ?? []) listener(payload);
+      });
+    },
     async foreground() { await act(async () => { for (const listener of lifecycle) listener('active'); }); },
-    async close() { await act(async () => { renderer.unmount(); }); },
+    async close() {
+      try { await act(async () => { renderer.unmount(); }); }
+      finally { Date.now = previousDateNow; }
+    },
   };
+  } catch (error) {
+    Date.now = previousDateNow;
+    throw error;
+  }
 }
 
 test('native pause survives a failed JS write and cold start requires explicit resume', async () => {
@@ -301,7 +327,7 @@ test('a delayed pre-delete location cannot repopulate the cleared status screen'
     await press(f, '清除所有本机数据');
     await act(async () => { f.alerts.at(-1)[2].find((value) => value.style === 'destructive').onPress(); });
     await act(async () => { locationGate.resolve({
-      latitude: 30, longitude: 120, accuracy: 8, timestamp: new Date().toISOString(),
+      latitude: 30, longitude: 120, accuracy: 8, timestamp: new Date(FIXED_NOW).toISOString(),
     }); });
     await press(f, '状态');
     assert.match(textOf(f.renderer.root), /守护已暂停/);
@@ -518,10 +544,9 @@ test('a still-pending native deletion keeps the UI locked without automatic repl
   } finally { await f.close(); }
 });
 
-test('foreground clock rollback immediately warns without stopping or restarting native monitoring', async (t) => {
-  const initialClock = Date.now(); let currentClock = initialClock;
-  t.mock.method(Date, 'now', () => currentClock);
-  const f = await fixture({ locationFailure: true, configure(initial) {
+test('foreground clock rollback immediately warns without stopping or restarting native monitoring', async () => {
+  const initialClock = FIXED_NOW; let currentClock = initialClock;
+  const f = await fixture({ clock: () => currentClock, locationFailure: true, configure(initial) {
     initial.isGuardianPaused = false;
     initial.localEvents = [{ id: 'safe-before-rollback', type: 'MOTION_DETECTED', source: 'motion',
       title: '活动', description: '可信活动', timestamp: new Date(initialClock - 1000).toISOString() }];
@@ -574,7 +599,7 @@ test('30-second clock tick keeps MyScreen events array reference stable', async 
     configure(initial) {
       initial.localEvents = [
         { id: 'e1', type: 'RETURN_HOME', source: 'geofence', title: '回到家', description: '家',
-          timestamp: new Date(Date.now() - 1000).toISOString() },
+          timestamp: new Date(FIXED_NOW - 1000).toISOString() },
       ];
     },
   });
@@ -584,5 +609,135 @@ test('30-second clock tick keeps MyScreen events array reference stable', async 
     await act(async () => { t.mock.timers.tick(30_000); });
     const afterEvents = f.renderer.root.find((node) => node.type?.name === 'MyScreen').props.events;
     assert.equal(afterEvents, beforeEvents);
+  } finally { await f.close(); }
+});
+
+test('missing Home place does not show confirmed green safe status even after fresh work-area entry', async () => {
+  const f = await fixture({
+    configure(initial) {
+      initial.isGuardianPaused = false;
+      initial.config.geofences = [
+        { id: 'farm', name: '农场', kind: 'work', center: { latitude: 30, longitude: 120 }, radiusMeters: 500 },
+      ];
+      initial.localEvents = [
+        {
+          id: 'enter-farm',
+          type: 'ENTER_WORK_AREA',
+          source: 'geofence',
+          title: '到达农场',
+          description: '进入农场范围',
+          timestamp: new Date(FIXED_NOW - 30_000).toISOString(),
+          geofenceId: 'farm',
+          locationLabel: '农场附近',
+        },
+      ];
+    },
+  });
+  try {
+    const overview = f.renderer.root.find((node) => node.type?.name === 'OverviewScreen');
+    assert.equal(overview.props.guardianReady, false);
+    const copy = textOf(f.renderer.root);
+    assert.match(copy, /守护需要处理/);
+    assert.match(copy, /设置一个“家”地点后/);
+    assert.doesNotMatch(copy, /状态正常|✓/);
+  } finally { await f.close(); }
+});
+
+test('transient native location error self-heals on foreground recovery without restarting guardian', async () => {
+  let nativeLastError = '';
+  const f = await fixture({
+    configure(initial) {
+      initial.isGuardianPaused = false;
+      initial.localEvents = [
+        {
+          id: 'safe-1',
+          type: 'RETURN_HOME',
+          source: 'location',
+          title: '回到家的范围',
+          description: '定位已确认回到家的守护范围。',
+          timestamp: new Date(FIXED_NOW - 30_000).toISOString(),
+          locationLabel: '家的范围内',
+        },
+      ];
+    },
+    statusRead(value) {
+      return { ...value, lastError: nativeLastError };
+    },
+  });
+  try {
+    const overview = () => f.renderer.root.find((node) => node.type?.name === 'OverviewScreen');
+    assert.equal(overview().props.guardianReady, true);
+    nativeLastError = '定位服务暂时不可用';
+    await f.emitNative('GuardianError', { message: nativeLastError });
+    assert.equal(overview().props.guardianReady, false);
+    assert.match(textOf(f.renderer.root), /守护同步遇到异常/);
+    nativeLastError = '';
+    await f.foreground();
+    assert.equal(overview().props.guardianReady, true);
+    assert.match(textOf(f.renderer.root), /已经到家/);
+    assert.equal(f.calls.filter(([name]) => name === 'start').length, 1);
+  } finally { await f.close(); }
+});
+
+test('runtime save failure exposes a retry-save button that persists pending changes when storage recovers', async () => {
+  let failSave = false;
+  const f = await fixture({
+    saveFailure: () => failSave,
+    configure(initial) { initial.isGuardianPaused = false; },
+  });
+  try {
+    failSave = true;
+    await press(f, '我的');
+    await press(f, '暂停自动守护');
+    await act(async () => { f.alerts.at(-1)[2].find((value) => value.style === 'destructive').onPress(); });
+    assert.equal(f.saved().isGuardianPaused, false);
+    assert.ok(button(f.renderer, '重试保存本机数据'));
+    failSave = false;
+    await press(f, '重试保存本机数据');
+    assert.equal(f.saved().isGuardianPaused, true);
+    assert.doesNotMatch(textOf(f.renderer.root), /重试保存本机数据|页面数据尚未可靠保存/);
+  } finally { await f.close(); }
+});
+
+test('clearLocalData waits for a rejecting in-flight geofence write and foreground ignores pending deletion', async () => {
+  const writeGate = deferred();
+  const writeStarted = deferred();
+  let writeCount = 0;
+  const f = await fixture({
+    fencesWrite() {
+      writeCount += 1;
+      if (writeCount === 2) {
+        writeStarted.resolve();
+        return writeGate.promise;
+      }
+      return Promise.resolve();
+    },
+  });
+  try {
+    await press(f, '地点');
+    const places = f.renderer.root.find((node) => node.type?.name === 'PlacesScreen');
+    await act(async () => {
+      places.props.onAdjustRadius(initialHomeId(places), 300);
+    });
+    await writeStarted.promise;
+
+    await press(f, '我的');
+    await press(f, '数据与隐私\n保存与清除\n›');
+    await press(f, '清除所有本机数据');
+    await act(async () => {
+      f.alerts.at(-1)[2].find((value) => value.style === 'destructive').onPress();
+    });
+    assert.equal(f.calls.some(([name]) => name === 'begin-clear'), false);
+
+    // Foreground event during active deletion must not issue native status/permission calls.
+    const callCountBeforeForeground = f.calls.length;
+    await f.foreground();
+    assert.equal(f.calls.length, callCountBeforeForeground);
+
+    await act(async () => {
+      writeGate.reject(Error('in-flight geofence write failed'));
+    });
+    assert.equal(f.calls.some(([name]) => name === 'begin-clear'), true);
+    assert.equal(f.calls.some(([name]) => name === 'clear'), true);
   } finally { await f.close(); }
 });

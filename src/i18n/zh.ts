@@ -166,6 +166,7 @@ export const zhMessages = {
     modeStandardLiveBanner: '正式模式 · 家人通知以实际授权和发送状态为准。',
     modeStandardDryBanner: '正式模式 · 当前版本尚不能自动通知家人。',
     retryLoadButton: '重试读取本机数据',
+    retrySaveButton: '重试保存本机数据',
     nativeDataUnconfirmed:
       '本机数据状态尚未确认，暂未同步守护。可以重试，原有数据不会因此被清除。',
     nativeDataChecking: '正在确认本机数据状态，确认后才会同步守护。',

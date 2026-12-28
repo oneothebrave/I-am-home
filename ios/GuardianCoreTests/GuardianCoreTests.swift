@@ -1304,6 +1304,64 @@ final class GuardianCoreTests: XCTestCase {
             GuardianLocationRiskReason.locationServicesDisabled.explanation,
             "System Location Services are turned off; trusted location cannot be updated."
         )
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try GuardianEventStore(fileURL: directory.appendingPathComponent("state.json"))
+        let home = try GuardianGeofence(dictionary: [
+            "id": "home", "name": "Home", "kind": "home",
+            "center": ["latitude": 37.7749, "longitude": -122.4194], "radiusMeters": 150.0
+        ])
+        let farm = try GuardianGeofence(dictionary: [
+            "id": "farm", "name": "Farm", "kind": "work",
+            "center": ["latitude": 37.7849, "longitude": -122.4094], "radiusMeters": 300.0
+        ])
+        try store.configure(
+            enabled: false,
+            geofences: [home],
+            noMotionThresholdMinutes: 120,
+            activeWindow: try GuardianActiveWindow(startTime: "07:00", endTime: "18:00"),
+            notificationContacts: [contact],
+            monitoringPolicy: GuardianMonitoringPolicy(mode: .standard, noMotionThresholdMinutes: 120, locationLostThresholdMinutes: 120)
+        )
+        let service = GuardianLocationService(store: store)
+        do {
+            try service.setGeofences([farm])
+            XCTFail("Standard mode must reject removing the only Home place")
+        } catch let error as GuardianCoreError {
+            XCTAssertEqual(
+                error.errorDescription,
+                "Live Mode requires a Home place. Switch back to Test Mode first."
+            )
+        }
+    }
+
+    func testTransientLocationUnknownDoesNotLockRuntimeLastErrorAndRecoverableErrorsSelfHeal() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let runtime = GuardianRuntime(storeFileURL: directory.appendingPathComponent("state.json"))
+        let store = try runtime.requireStore()
+        let service = try runtime.requireService()
+        try store.configure(enabled: true, geofences: [])
+
+        let transient = NSError(domain: kCLErrorDomain, code: CLError.Code.locationUnknown.rawValue)
+        XCTAssertTrue(GuardianLocationService.isTransientLocationError(transient))
+        service.locationManager(CLLocationManager(), didFailWithError: transient)
+        XCTAssertNil(runtime.lastError)
+        XCTAssertNotNil(store.riskState.lastLocationFailureAt)
+
+        let networkError = NSError(domain: kCLErrorDomain, code: CLError.Code.network.rawValue)
+        XCTAssertFalse(GuardianLocationService.isTransientLocationError(networkError))
+        service.locationManager(CLLocationManager(), didFailWithError: networkError)
+        XCTAssertNotNil(runtime.lastError)
+
+        runtime.clearRecoverableLocationError()
+        XCTAssertNil(runtime.lastError)
+
+        let diskError = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)
+        runtime.remember(diskError)
+        runtime.clearRecoverableLocationError()
+        XCTAssertNotNil(runtime.lastError)
     }
 
     func testGuardianL10nLocaleResolutionAndStrings() {

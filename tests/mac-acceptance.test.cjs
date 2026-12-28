@@ -90,8 +90,8 @@ test('Native result summary rejects zero, missing, failed, skipped and mismatche
   assert.throws(() => validateTestSummary(JSON.stringify(passed), 0));
 });
 
-test('Actual checked-in XCTest declarations are all wired, currently 81 (not executed here)', () => {
-  assert.equal(inspectRepository(root, repoIO()), 81);
+test('Actual checked-in XCTest declarations are all wired, currently 82 (not executed here)', () => {
+  assert.equal(inspectRepository(root, repoIO()), 82);
 });
 
 test('Repository preflight refuses missing dependencies, mismatched Pods and unwired tests', () => {

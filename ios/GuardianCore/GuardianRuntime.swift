@@ -1,5 +1,6 @@
 import Foundation
 import BackgroundTasks
+import CoreLocation
 
 private enum GuardianReliabilityDiagnostics {
     private static let wakeAtKey = "GuardianReliability.lastWakeAt"
@@ -118,6 +119,7 @@ private final class GuardianBackgroundScheduler {
 // AppDelegate can restore this runtime before the React Native bridge exists.
 final class GuardianRuntime {
     static let shared = GuardianRuntime()
+    private let storeFileURL: URL?
     private(set) var store: GuardianEventStore?
     private(set) var service: GuardianLocationService?
     private(set) var messagingCoordinator: GuardianCriticalMessagingCoordinator?
@@ -128,12 +130,21 @@ final class GuardianRuntime {
     var onMessagingUpdate: (() -> Void)?
 
     private init() {
+        self.storeFileURL = nil
+        prepare()
+    }
+
+    init(storeFileURL: URL) {
+        self.storeFileURL = storeFileURL
         prepare()
     }
 
     private func prepare(resettingForDeletion: Bool = false) {
         do {
-            let store = try GuardianEventStore(resettingForDeletion: resettingForDeletion)
+            let store = try GuardianEventStore(
+                fileURL: storeFileURL,
+                resettingForDeletion: resettingForDeletion
+            )
             let service = GuardianLocationService(store: store)
             let messagingCoordinator = GuardianCriticalMessagingCoordinator(store: store)
             self.store = store
@@ -147,6 +158,9 @@ final class GuardianRuntime {
                 } catch { self?.report(error) }
             }
             service.onError = { [weak self] error in self?.report(error) }
+            service.onLocationRecovered = { [weak self] in
+                self?.clearRecoverableLocationError()
+            }
             service.onBackgroundCheckNeeded = { date in
                 GuardianBackgroundScheduler.shared.schedule(at: date, source: .guardian)
             }
@@ -192,6 +206,30 @@ final class GuardianRuntime {
         lastError = nil
     }
 
+    static func isLocationRecoverableError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == kCLErrorDomain { return true }
+        if let coreError = error as? GuardianCoreError {
+            switch coreError {
+            case .missingPermissions, .missingPreciseLocation, .missingBackgroundMode,
+                 .invalidLocationSample, .locationRequestInProgress:
+                return true
+            default:
+                return false
+            }
+        }
+        return false
+    }
+
+    func clearRecoverableLocationError() {
+        guard store != nil,
+              store?.dataDeletionPending != true,
+              unsaved.isEmpty,
+              let error = lastError,
+              Self.isLocationRecoverableError(error) else { return }
+        lastError = nil
+    }
+
     func clearLocalData() throws {
         let service = try requireService()
         guard try requireStore().dataDeletionPending else { throw GuardianCoreError.invalidConfiguration }
@@ -226,6 +264,7 @@ final class GuardianRuntime {
         let service = try requireService()
         service.restore(forceMotionHistoryReplay: true) { [weak self] success in
             GuardianReliabilityDiagnostics.recordRestore(success: success)
+            if success { self?.clearRecoverableLocationError() }
             self?.processCriticalMessages(reason: "restore-\(reason)")
         }
     }
@@ -261,6 +300,7 @@ final class GuardianRuntime {
         do {
             try requireService().performReliabilityCheck { success in
                 GuardianReliabilityDiagnostics.recordRestore(success: success)
+                if success { self.clearRecoverableLocationError() }
                 guard let coordinator = self.messagingCoordinator else {
                     finish(success)
                     return

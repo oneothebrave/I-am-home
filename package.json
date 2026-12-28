@@ -11,7 +11,7 @@
     "prebundle:ios": "npm run check:release",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-reporter=spec tests/*.test.cjs",
-    "bundle:ios": "react-native bundle --platform ios --dev false --entry-file index.js --bundle-output dist/main.jsbundle --max-workers 2",
+    "bundle:ios": "react-native bundle --platform ios --dev false --entry-file index.js --bundle-output dist/main.jsbundle --assets-dest dist --max-workers 2",
     "start": "react-native start",
     "ios": "react-native run-ios"
   },

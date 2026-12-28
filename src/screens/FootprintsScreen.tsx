@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import type { GuardianEvent, GuardianEventType } from '../domain/types';
-import { isEnglishLocale, strings, useAppLocale } from '../i18n';
+import { isEnglishLocale, localizeBuiltInLocationLabel, strings, useAppLocale } from '../i18n';
 import { styles } from '../styles/appStyles';
 import { formatEventTime } from '../utils/time';
 
@@ -57,15 +57,7 @@ function formatFootprintCopy(event: GuardianEvent, english: boolean) {
         break;
     }
   }
-  let locationLabel = event.locationLabel;
-  if (hasCjk(locationLabel)) {
-    locationLabel =
-      locationLabel === '家附近'
-        ? strings().riskEngine.nearHome
-        : locationLabel === '位置未知'
-          ? strings().riskEngine.locationUnknown
-          : strings().riskEngine.outsidePlaces;
-  }
+  const locationLabel = localizeBuiltInLocationLabel(event.locationLabel, english);
   let description = event.description;
   if (event.type === 'MOTION_DETECTED' && hasCjk(description)) {
     const sourceLabels: Record<string, string> = {

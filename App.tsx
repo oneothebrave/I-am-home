@@ -98,7 +98,7 @@ function describeDeviceGuardian(
 }
 
 function App(): React.JSX.Element {
-  useAppLocale();
+  const locale = useAppLocale();
   const s = strings();
   const tabs: Array<{ key: TabKey; label: string }> = [
     { key: 'status', label: s.tabs.status },
@@ -303,14 +303,18 @@ function App(): React.JSX.Element {
       });
       const appState = AppState.addEventListener('change', (value) => {
         if (value === 'active') {
+          if (!canUseData()) return;
           setNow(Date.now());
           if (store.getSnapshot().saveStatus !== 'error') setNativeError('');
           void eventSync.retry();
           void refreshPermissions();
           void refreshCriticalMessaging();
           const latest = store.getSnapshot().data;
-          if (!latest.isGuardianPaused && latest.config.geofences.length > 0)
-            void refreshCurrentPlace(eventSync);
+          if (!latest.isGuardianPaused && latest.config.geofences.length > 0) {
+            void refreshCurrentPlace(eventSync).then((ok) => {
+              if (ok && canUseData()) void control.refresh().catch(() => undefined);
+            });
+          }
           void control.refresh().catch(() => undefined);
         }
       });
@@ -425,12 +429,12 @@ function App(): React.JSX.Element {
         now,
         maxSafeAgeMinutes: config.schedule.noMotionThresholdMinutes,
       }),
-    [config.schedule.noMotionThresholdMinutes, orderedEvents, now],
+    [config.schedule.noMotionThresholdMinutes, locale, orderedEvents, now],
   );
 
   const currentPlace = useMemo(
     () => describeCurrentPlace(snapshot, config.geofences, currentLocation, now),
-    [snapshot, config.geofences, currentLocation, now],
+    [snapshot, config.geofences, currentLocation, locale, now],
   );
 
   const refreshDiagnostics = async () => {
@@ -459,8 +463,9 @@ function App(): React.JSX.Element {
       refreshPermissions(),
       refreshCriticalMessaging(),
       refreshCurrentPlace(),
-      guardianControl.current?.refresh() ?? Promise.resolve(),
     ]);
+    ensureDataAvailable(epoch);
+    await (guardianControl.current?.refresh() ?? Promise.resolve());
     ensureDataAvailable(epoch);
     if (setupFailed || results.some((result) => result === false))
       throw new Error(strings().app.partialDiagnosticsError);
@@ -499,6 +504,7 @@ function App(): React.JSX.Element {
       hasNativeError,
       hasStorageError,
       isGuardianPaused,
+      locale,
       nativeRiskActive,
       now,
       permissions,
@@ -517,7 +523,8 @@ function App(): React.JSX.Element {
     permissions.locationAccuracy === 'full' &&
     permissions.backgroundRefresh === 'available' &&
     geofenceSyncStatus === 'synced' &&
-    config.geofences.length > 0;
+    config.geofences.length > 0 &&
+    hasHomeGeofence;
 
   const requestLocationPermissions = async () => {
     if (!canUseData()) return;
@@ -912,6 +919,25 @@ function App(): React.JSX.Element {
                 <DataManagementScreen onClear={clearLocalData} />
               </>
             )}
+            {state.loadStatus === 'ready' &&
+              (state.saveStatus === 'memory' || state.saveStatus === 'error') &&
+              !dataBlocked && (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  onPress={() => {
+                    void store.retry().then(() => {
+                      if (store.getSnapshot().saveStatus === 'durable') {
+                        setNativeError((current) =>
+                          current === s.app.pausedSaveWarning ? '' : current,
+                        );
+                      }
+                    });
+                  }}
+                  style={styles.secondaryOutlineButton}
+                >
+                  <Text style={styles.secondaryOutlineButtonText}>{s.app.retrySaveButton}</Text>
+                </TouchableOpacity>
+              )}
 
             {dataBlocked && (
               <DataManagementScreen deletionPending busy={clearingLocalData} onClear={clearLocalData} />

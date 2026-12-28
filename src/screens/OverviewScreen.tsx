@@ -198,9 +198,12 @@ export function OverviewScreen({
   }
 
   if (layout?.paneLayout === 'dual-vertical' && layout.verticalSplit && noticeCard) {
+    const topPadding =
+      typeof styles.container.paddingTop === 'number' ? styles.container.paddingTop : 0;
+    const topPaneHeight = Math.max(0, layout.verticalSplit.topHeight - topPadding);
     return (
       <>
-        <View style={[styles.dualVerticalPane, { minHeight: layout.verticalSplit.topHeight }]}>
+        <View style={[styles.dualVerticalPane, { minHeight: topPaneHeight }]}>
           {heroCard}
         </View>
         <View style={{ height: layout.verticalSplit.gapHeight }} />

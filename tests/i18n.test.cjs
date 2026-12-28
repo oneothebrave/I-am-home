@@ -317,6 +317,165 @@ test('FootprintsScreen translates legacy Chinese events cleanly when running in 
   assert.doesNotMatch(text, /[\u4e00-\u9fff]/);
 });
 
+test('English FootprintsScreen and DiagnosticsScreen map built-in Chinese labels accurately while preserving custom Chinese place names', async () => {
+  const { mocks } = createEnglishMocks();
+  const load = createLoader(mocks);
+  const { FootprintsScreen } = load('src/screens/FootprintsScreen.tsx');
+  const { DiagnosticsScreen } = load('src/screens/DiagnosticsScreen.tsx');
+  const now = Date.parse('2026-10-15T12:00:00Z');
+  const events = [
+    {
+      id: 'home-area',
+      type: 'RETURN_HOME',
+      title: '回到家的范围',
+      description: '定位已确认回到家的守护范围。',
+      timestamp: new Date(now - 60_000).toISOString(),
+      source: 'location',
+      locationLabel: '家的范围内',
+      location: { latitude: 30, longitude: 120, accuracy: 8 },
+    },
+    {
+      id: 'away-motion',
+      type: 'MOTION_DETECTED',
+      title: '检测到连续步数',
+      description: '计步器累计新增 12 步。',
+      timestamp: new Date(now - 120_000).toISOString(),
+      source: 'pedometer',
+      locationLabel: '家外',
+    },
+    {
+      id: 'custom-place',
+      type: 'ENTER_WORK_AREA',
+      title: '进入老家',
+      description: '进入老家的守护范围。',
+      timestamp: new Date(now - 180_000).toISOString(),
+      source: 'geofence',
+      locationLabel: '老家',
+    },
+    {
+      id: 'custom-near-place',
+      type: 'ENTER_WAYPOINT',
+      title: '经过果园',
+      description: '进入果园的守护范围。',
+      timestamp: new Date(now - 240_000).toISOString(),
+      source: 'geofence',
+      locationLabel: '果园附近',
+    },
+    {
+      id: 'outside-risk',
+      type: 'NO_MOTION_FOR_LONG_TIME',
+      title: '在家外长时间没有明显移动',
+      description: '已长时间未移动。',
+      timestamp: new Date(now - 300_000).toISOString(),
+      source: 'motion',
+      locationLabel: '守护地点外',
+    },
+  ];
+
+  let footprintsRenderer;
+  await act(async () => {
+    footprintsRenderer = create(React.createElement(FootprintsScreen, { events, now }));
+  });
+  const footprintsText = textContent(footprintsRenderer.toJSON());
+  await act(async () => { footprintsRenderer.unmount(); });
+
+  assert.match(footprintsText, /Within Home area/);
+  assert.match(footprintsText, /Away from home/);
+  assert.match(footprintsText, /老家/);
+  assert.match(footprintsText, /Near 果园/);
+  assert.doesNotMatch(footprintsText, /Outside monitored places/);
+
+  let diagnosticsRenderer;
+  await act(async () => {
+    diagnosticsRenderer = create(
+      React.createElement(DiagnosticsScreen, {
+        input: {
+          mode: 'device',
+          now,
+          geofenceSyncStatus: 'synced',
+          geofenceCount: 2,
+          currentLocationState: 'ready',
+          permissions: {
+            location: 'always',
+            locationAccuracy: 'full',
+            motion: 'authorized',
+            notifications: 'notDetermined',
+            backgroundRefresh: 'available',
+          },
+          status: {
+            isGuardianOn: true,
+            isMonitoring: true,
+            isInActiveWindow: true,
+            pendingEventCount: 0,
+            monitoringMode: 'test',
+          },
+          events,
+        },
+        async onRefresh() {},
+      }),
+    );
+  });
+  const diagnosticsText = textContent(diagnosticsRenderer.toJSON());
+  await act(async () => { diagnosticsRenderer.unmount(); });
+
+  assert.match(diagnosticsText, /Within Home area/);
+  assert.match(diagnosticsText, /Away from home/);
+  assert.match(diagnosticsText, /老家/);
+  assert.match(diagnosticsText, /Near 果园/);
+});
+
+test('DiagnosticsScreen memoized timelines update immediately on runtime locale switch', async () => {
+  const { mocks } = createEnglishMocks();
+  const load = createLoader(mocks);
+  const { setAppLocale } = load('src/i18n/index.ts');
+  const { DiagnosticsScreen } = load('src/screens/DiagnosticsScreen.tsx');
+  const now = Date.parse('2026-10-15T12:00:00Z');
+  const input = {
+    mode: 'device',
+    now,
+    geofenceSyncStatus: 'synced',
+    geofenceCount: 1,
+    currentLocationState: 'ready',
+    permissions: {
+      location: 'always',
+      locationAccuracy: 'full',
+      motion: 'authorized',
+      notifications: 'notDetermined',
+      backgroundRefresh: 'available',
+    },
+    status: {
+      isGuardianOn: true,
+      isMonitoring: true,
+      isInActiveWindow: true,
+      pendingEventCount: 0,
+      monitoringMode: 'test',
+      reliability: {
+        lastRestoreAt: now - 30_000,
+        lastRestoreSucceeded: true,
+      },
+    },
+    events: [],
+  };
+
+  setAppLocale('zh');
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = create(React.createElement(DiagnosticsScreen, { input, async onRefresh() {} }));
+    });
+    assert.match(textContent(renderer.toJSON()), /守护恢复成功/);
+    await act(async () => {
+      setAppLocale('en');
+    });
+    const after = textContent(renderer.toJSON());
+    assert.match(after, /Native Monitoring Restored/);
+    assert.doesNotMatch(after, /守护恢复成功/);
+  } finally {
+    setAppLocale(undefined);
+    if (renderer) await act(async () => { renderer.unmount(); });
+  }
+});
+
 test('English domain modules, diagnostics privacy allowlist, and Shortcut boundary work cleanly', () => {
   const { mocks } = createEnglishMocks();
   const load = createLoader(mocks);
